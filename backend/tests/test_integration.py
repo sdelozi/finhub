@@ -208,37 +208,30 @@ class TestScenario6MissingAccounts:
         assert len(summary["missing_accounts"]) == 5
 
 
-class TestGoogleSheetsExportMocked:
-    def test_export_endpoint(self, client, db):
-        from unittest.mock import patch, MagicMock
-        from schemas import ExportResult
+class TestScenario7LocalCsvExport:
+    """Scenario 7 — CSV export produces a valid downloadable file."""
 
-        # Seed some data
-        account = Account(name="Chase Prime Visa", account_type="credit_card")
-        db.add(account)
-        db.flush()
-        stmt = Statement(
-            account_id=account.id, month=3, year=2025, filename="chase.csv",
-        )
-        db.add(stmt)
-        db.flush()
-        db.add(Transaction(
-            statement_id=stmt.id, account_id=account.id,
-            date=date(2025, 3, 1), raw_description="STORE",
-            display_name="Store", amount=-10.0,
-            category="Misc", transaction_type="charge",
-        ))
-        db.flush()
+    def test_csv_export_returns_file(self, client, sample_account_bank,
+                                      sample_account_chase, sample_statement,
+                                      sample_transactions):
+        resp = client.post("/api/export/csv", json={"month": 3, "year": 2025})
+        assert resp.status_code == 200
+        assert resp.headers["content-type"].startswith("text/csv")
+        assert "finhub_2025-03.csv" in resp.headers.get("content-disposition", "")
 
-        mock_result = ExportResult(
-            spreadsheet_url="https://docs.google.com/spreadsheets/d/test123",
-            sheet_name="2025-03",
-        )
+    def test_csv_export_content(self, client, sample_account_bank,
+                                 sample_account_chase, sample_statement,
+                                 sample_transactions):
+        resp = client.post("/api/export/csv", json={"month": 3, "year": 2025})
+        text = resp.content.decode("utf-8-sig")
+        assert "FinHub Export" in text
+        assert "Total Spent" in text
+        assert "Category" in text
+        assert "Starbucks" in text
+        assert "Chase Card" not in text
 
-        with patch("google_sheets.export_month_to_sheets", return_value=mock_result) as mock_export:
-            resp = client.post(
-                "/api/export/google-sheets",
-                json={"month": 3, "year": 2025},
-            )
-            assert resp.status_code == 200
-            mock_export.assert_called_once()
+    def test_csv_export_empty_month(self, client):
+        resp = client.post("/api/export/csv", json={"month": 1, "year": 2000})
+        assert resp.status_code == 200
+        text = resp.content.decode("utf-8-sig")
+        assert "FinHub Export" in text

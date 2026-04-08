@@ -90,11 +90,6 @@ export interface CategoryRule {
   created_at: string;
 }
 
-export interface ExportResult {
-  spreadsheet_url: string;
-  sheet_name: string;
-}
-
 // ── API calls ────────────────────────────────────────────────────────────────
 
 export async function uploadFiles(files: FileList | File[]): Promise<UploadResult[]> {
@@ -159,15 +154,20 @@ export async function deleteCategoryRule(id: number): Promise<void> {
   await request(`/settings/category-rules/${id}`, { method: "DELETE" });
 }
 
-export async function exportToSheets(
+export async function exportToCsv(
   month: number,
   year: number,
-  spreadsheet_id?: string
-): Promise<ExportResult> {
-  return request("/export/google-sheets", {
+): Promise<Blob> {
+  const res = await fetch(`${BASE}/export/csv`, {
     method: "POST",
-    body: JSON.stringify({ month, year, spreadsheet_id }),
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ month, year }),
   });
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(body.detail || `Export failed: ${res.status}`);
+  }
+  return res.blob();
 }
 
 export async function updateStatementBalances(

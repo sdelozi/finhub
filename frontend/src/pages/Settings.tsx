@@ -18,18 +18,6 @@ export default function Settings() {
     <div className="space-y-8 max-w-3xl">
       <h1 className="text-xl font-semibold">Settings</h1>
 
-      {/* Google Sheets setup info */}
-      <section className="bg-white rounded-lg shadow p-4 space-y-2">
-        <h2 className="font-medium text-gray-800">Google Sheets Export</h2>
-        <ol className="list-decimal list-inside text-sm text-gray-600 space-y-1">
-          <li>Go to <span className="font-mono text-xs">console.cloud.google.com</span></li>
-          <li>Enable the Google Sheets API</li>
-          <li>Create OAuth 2.0 credentials (Desktop app)</li>
-          <li>Download <span className="font-mono text-xs">credentials.json</span> and place it in <span className="font-mono text-xs">backend/</span></li>
-          <li>On first export, a browser window will open for authorization</li>
-        </ol>
-      </section>
-
       {/* Custom category rules */}
       <section className="bg-white rounded-lg shadow p-4">
         <h2 className="font-medium text-gray-800 mb-3">Custom Category Rules</h2>

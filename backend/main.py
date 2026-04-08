@@ -18,8 +18,7 @@ from models import Account, Statement, Transaction, UserCategoryRule
 from schemas import (
     AccountOut,
     AccountSummary,
-    ExportRequest,
-    ExportResult,
+    ExportCsvRequest,
     MonthlySummary,
     StatementBalanceUpdate,
     StatementOut,
@@ -427,15 +426,16 @@ def update_statement_balances(
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
-# GOOGLE SHEETS EXPORT
+# CSV EXPORT
 # ═══════════════════════════════════════════════════════════════════════════════
 
-@app.post("/api/export/google-sheets", response_model=ExportResult)
-def export_google_sheets(
-    body: ExportRequest,
+@app.post("/api/export/csv")
+def export_csv(
+    body: ExportCsvRequest,
     db: Session = Depends(get_db),
 ):
-    from google_sheets import export_month_to_sheets
+    import csv
+    import io
 
     txns = (
         db.query(Transaction)
@@ -450,13 +450,64 @@ def export_google_sheets(
     )
 
     summary = get_summary(month=body.month, year=body.year, db=db)
+    month_label = f"{calendar.month_name[body.month]} {body.year}"
 
-    return export_month_to_sheets(
-        month=body.month,
-        year=body.year,
-        transactions=txns,
-        summary=summary,
-        spreadsheet_id=body.spreadsheet_id,
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+
+    # Section 1 — title
+    writer.writerow([f"FinHub Export \u2014 {month_label}"])
+    writer.writerow([])
+
+    # Section 2 — totals
+    writer.writerow(["Total Spent", "Total Income", "Net", "Starting Balance", "Ending Balance"])
+    writer.writerow([
+        summary.total_spent,
+        summary.total_income,
+        summary.net,
+        summary.starting_balance if summary.starting_balance is not None else "",
+        summary.ending_balance if summary.ending_balance is not None else "",
+    ])
+    writer.writerow([])
+
+    # Section 4 — category breakdown
+    writer.writerow(["Category", "Amount"])
+    sorted_cats = sorted(summary.by_category.items(), key=lambda x: x[1])
+    for cat, amt in sorted_cats:
+        writer.writerow([cat, amt])
+    writer.writerow([])
+
+    # Section 6 — big box
+    writer.writerow(["Amazon", "Walmart", "Target", "Sam's Club", "Combined Total"])
+    writer.writerow([
+        summary.by_category.get("Amazon", 0),
+        summary.by_category.get("Walmart", 0),
+        summary.by_category.get("Target", 0),
+        summary.by_category.get("Sam's Club", 0),
+        summary.big_box_total,
+    ])
+    writer.writerow([])
+
+    # Section 8 — transactions
+    writer.writerow(["Date", "Account", "Merchant", "Amount", "Category", "Notes"])
+    for t in txns:
+        writer.writerow([
+            str(t.date),
+            t.account.name,
+            t.display_name,
+            t.amount,
+            t.category,
+            t.notes or "",
+        ])
+
+    csv_bytes = b"\xef\xbb\xbf" + buf.getvalue().encode("utf-8")
+    filename = f"finhub_{body.year}-{body.month:02d}.csv"
+
+    from fastapi.responses import Response
+    return Response(
+        content=csv_bytes,
+        media_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
 
 
