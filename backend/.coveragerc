@@ -1,0 +1,9 @@
+[run]
+omit =
+    tests/*
+    google_sheets.py
+branch = True
+
+[report]
+fail_under = 95
+show_missing = True

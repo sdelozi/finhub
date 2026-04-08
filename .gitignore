@@ -1,0 +1,27 @@
+# Runtime data — sensitive, never commit
+data/
+backend/credentials.json
+backend/token.json
+
+# Python cache
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Node / frontend build
+node_modules/
+frontend/dist/
+frontend/.env
+frontend/.env.local
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Venv
+.venv/
+venv/
+env/

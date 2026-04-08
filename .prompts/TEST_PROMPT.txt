@@ -1,0 +1,787 @@
+================================================================================
+FINHUB — COMPREHENSIVE TESTING PROMPT
+Full Unit & Integration Test Suite (≥ 95% Code Coverage)
+================================================================================
+
+OBJECTIVE
+---------
+Write a complete automated test suite for the FinHub backend. After writing
+each test file, immediately run it, examine failures, fix the underlying code
+or the test as appropriate, and re-run until all tests pass. Repeat for every
+module. The final coverage report must show ≥ 95% total branch+line coverage.
+
+Do NOT skip a test file before the previous one is fully green.
+
+
+--------------------------------------------------------------------------------
+TEST TOOLING & SETUP
+--------------------------------------------------------------------------------
+
+Install these packages into the backend environment (do NOT add to
+requirements.txt — put them in a separate requirements-dev.txt):
+
+  pytest>=8.2
+  pytest-asyncio>=0.23
+  pytest-cov>=5.0
+  httpx>=0.27          # for FastAPI TestClient async support
+  factory-boy>=3.3     # for building test model instances
+  freezegun>=1.4       # for deterministic datetime testing
+
+Create this file layout:
+
+  backend/
+  ├── tests/
+  │   ├── __init__.py                  (empty)
+  │   ├── conftest.py                  (shared fixtures)
+  │   ├── test_parsers_chase.py
+  │   ├── test_parsers_discover.py
+  │   ├── test_parsers_apple_card.py
+  │   ├── test_parsers_capital_one.py
+  │   ├── test_parsers_citi.py
+  │   ├── test_parsers_first_midamerica.py
+  │   ├── test_parsers_detection.py    (tests for __init__.py detection logic)
+  │   ├── test_categorizer.py
+  │   ├── test_api_upload.py
+  │   ├── test_api_transactions.py
+  │   ├── test_api_summary.py
+  │   ├── test_api_trend.py
+  │   ├── test_api_accounts.py
+  │   ├── test_api_statements.py
+  │   ├── test_api_category_rules.py
+  │   └── test_integration.py
+  └── requirements-dev.txt
+
+Run all tests with:
+  cd backend
+  python -m pytest tests/ --cov=. --cov-report=term-missing --cov-config=.coveragerc -v
+
+Create backend/.coveragerc:
+  [run]
+  omit =
+      tests/*
+      google_sheets.py          # external API — mock only, not measured
+  branch = True
+
+  [report]
+  fail_under = 95
+  show_missing = True
+
+
+--------------------------------------------------------------------------------
+conftest.py — SHARED FIXTURES
+--------------------------------------------------------------------------------
+
+Implement the following fixtures (scope where noted):
+
+1. db_engine (scope="session")
+   - Create a fresh in-memory SQLite engine: "sqlite:///:memory:"
+   - Run Base.metadata.create_all()
+   - Yield the engine
+   - Drop all tables on teardown
+
+2. db (scope="function")
+   - Begin a transaction against db_engine
+   - Yield a Session bound to that transaction
+   - Roll back after each test (never commit to shared state)
+   - This ensures full test isolation without re-creating tables
+
+3. client (scope="function")
+   - Create a FastAPI TestClient using httpx
+   - Override the get_db dependency to use the db fixture session
+   - Yield the client
+
+4. sample_account_bank (scope="function")
+   - Insert an Account(name="1st MidAmerica CU", account_type="bank_account")
+   - Return the Account ORM object
+
+5. sample_account_chase (scope="function")
+   - Insert an Account(name="Chase Prime Visa", account_type="credit_card")
+   - Return the Account ORM object
+
+6. sample_statement (scope="function")
+   - Takes sample_account_chase as a dependency
+   - Insert a Statement(account_id=..., month=3, year=2025, filename="test.csv")
+   - Return the Statement ORM object
+
+7. sample_transactions (scope="function")
+   - Takes sample_statement as a dependency
+   - Insert 5 Transaction rows with varied dates, amounts, and categories
+   - Include at least: 2 charges (negative), 1 income (positive), 1 excluded=True,
+     1 with a user note
+   - Return the list of Transaction ORM objects
+
+
+--------------------------------------------------------------------------------
+MODULE: test_parsers_chase.py
+--------------------------------------------------------------------------------
+
+Build CSV strings from scratch as string literals. Do NOT rely on real files.
+Always test the return structure: (rows, None, None).
+
+HAPPY PATH:
+  1. Single charge transaction
+     - Input: valid CSV with one row, Amount="-42.50", Type="Sale"
+     - Assert: len(rows)==1, amount==-42.50, transaction_type=="charge"
+     - Assert: date is correct datetime.date object
+     - Assert: display_name == raw_description (stripped)
+
+  2. Payment/credit transaction
+     - Input: Amount="+150.00", Type="Payment"
+     - Assert: amount==150.0, transaction_type=="payment"
+
+  3. Positive amount that is NOT labeled Payment (e.g., a refund)
+     - Input: Amount="+25.00", Type="Return"
+     - Assert: transaction_type=="refund"
+
+  4. Multiple rows across different dates
+     - Input: 3 rows spanning two months
+     - Assert: all 3 parsed correctly, dates are separate date objects
+
+  5. Category column is present and populated
+     - Assert: original_institution_category is populated from the Category column
+
+  6. Category column is empty
+     - Assert: original_institution_category is None
+
+EDGE CASES:
+  7. Amount is blank (empty string)
+     - Assert: row is skipped
+
+  8. Amount is "0.00"
+     - Assert: row is skipped
+
+  9. Description has leading/trailing whitespace and multiple internal spaces
+     - Assert: display_name is collapsed to single spaces and stripped
+
+  10. CSV has Windows-style CRLF line endings
+      - Assert: rows parse correctly (no \r in description fields)
+
+  11. CSV with a BOM character (ufeff) at start
+      - Assert: parses correctly; first column header recognized
+
+  12. Single-row CSV (no transactions, only header)
+      - Assert: returns empty list, no exception raised
+
+  13. CSV with extra unknown columns
+      - Assert: extra columns are ignored, required fields still parsed
+
+  14. Dollar sign or comma in Amount field (e.g., "$1,234.56")
+      - Assert: either parsed correctly OR raises a clear, specific exception
+        (document which behavior you implement; make the test match the code)
+
+
+--------------------------------------------------------------------------------
+MODULE: test_parsers_discover.py
+--------------------------------------------------------------------------------
+
+HAPPY PATH:
+  1. Single charge: Amount="29.99" on Discover → assert normalized to -29.99
+  2. Credit/payment: Amount="-100.00" → assert normalized to +100.0
+  3. Category column present → original_institution_category populated
+  4. Multiple rows, mixed charges/credits
+
+EDGE CASES:
+  5. Amount is "0" → skipped
+  6. Amount blank → skipped
+  7. Whitespace in description
+  8. Header column is "Trans. Date" (with period) — assert date parsed correctly
+  9. All-credit statement (all amounts negative in Discover convention)
+
+
+--------------------------------------------------------------------------------
+MODULE: test_parsers_apple_card.py
+--------------------------------------------------------------------------------
+
+HAPPY PATH:
+  1. Normal charge (Type != "Payment"):
+     - Merchant is present → display_name uses Merchant, NOT Description
+     - Amount (USD)="15.00" → normalized to -15.00
+     - transaction_type == "charge"
+
+  2. Refund row:
+     - Amount (USD)="-10.00" → normalized to +10.00
+     - transaction_type == "refund"
+
+  3. Payment row (Type == "Payment"):
+     - Assert: row is SKIPPED entirely (not in output)
+
+  4. Merchant column is empty:
+     - Assert: display_name falls back to Description column
+
+  5. Category column populated → original_institution_category set
+
+  6. Multiple payment rows mixed with real transactions
+     - Assert: only non-payment rows (charges + refunds) are returned
+
+EDGE CASES:
+  7. Type field is "PAYMENT" (uppercase) → still skipped (case-insensitive check)
+  8. Amount is blank → skipped
+  9. Both Merchant and Description are blank → display_name is empty string (not None)
+  10. Amount (USD) column has whitespace around value → stripped correctly
+
+
+--------------------------------------------------------------------------------
+MODULE: test_parsers_capital_one.py
+--------------------------------------------------------------------------------
+
+HAPPY PATH:
+  1. Debit row: Debit="55.00", Credit="" → amount==-55.0, txn_type=="charge"
+  2. Credit row: Debit="", Credit="200.00" → amount==200.0, txn_type=="payment"
+  3. Date format YYYY-MM-DD parsed correctly
+  4. Card No. column present but not used in output
+  5. Category column → original_institution_category populated
+
+EDGE CASES:
+  6. Both Debit and Credit blank → row skipped
+  7. Amount is "0" → skipped
+  8. Debit AND Credit both present for a single row → Debit wins (charge)
+  9. Description has whitespace
+
+
+--------------------------------------------------------------------------------
+MODULE: test_parsers_citi.py
+--------------------------------------------------------------------------------
+
+HAPPY PATH:
+  1. Normal charge: Debit="42.00" → amount==-42.0
+  2. Payment: Credit="500.00" → amount==500.0
+  3. Status column present but irrelevant to output
+  4. Date format MM/DD/YYYY
+
+EDGE CASES:
+  5. Citi multi-line header: prepend 3 lines of account summary text before the
+     actual "Status,Date,Description,Debit,Credit" header line.
+     - Assert: _find_header_line correctly skips to the real header
+     - Assert: all transactions parse correctly
+
+  6. Header lines contain the word "Status" in non-header context (e.g., "Account
+     Status: Active") — assert the real header line is found regardless
+
+  7. Blank Debit AND Credit → row skipped
+  8. Both Debit and Credit present → Debit wins
+  9. Amount "0" → skipped
+  10. latin-1 encoded content with special characters in description
+      - Note: encoding is handled upstream in parsers/__init__.py, not in citi.py;
+        test that _clean() handles the decoded str correctly
+
+
+--------------------------------------------------------------------------------
+MODULE: test_parsers_first_midamerica.py
+--------------------------------------------------------------------------------
+
+HAPPY PATH (CSV):
+  1. Single deposit row: Amount="1500.00" → amount==1500.0, txn_type=="deposit"
+  2. Single withdrawal row: Amount="-42.50" → amount==-42.5, txn_type=="charge"
+  3. Balance column present:
+     - Row 1: Balance="5000.00" → first_balance==5000.0
+     - Row 3 (last): Balance="4200.00" → last_balance==4200.0
+     - returned starting_balance==5000.0, ending_balance==4200.0
+  4. No Balance column → starting_balance==None, ending_balance==None
+  5. Multiple rows, mixed withdrawals and deposits
+
+EDGE CASES (CSV):
+  6. Amount blank → skipped
+  7. Amount "0" → skipped
+  8. Balance field blank on one row → not counted as first/last balance
+  9. Single-row CSV
+  10. All withdrawals (negative net)
+
+HAPPY PATH (OFX — MOCK):
+  11. Mock the ofxparse.OfxParser.parse() call using unittest.mock.patch
+      - Provide a mock ofx object with 2 transactions and a LEDGERBAL
+      - Assert: rows parsed correctly, ending_balance == LEDGERBAL value
+      - Assert: display_name uses name field, falls back to memo if name empty
+
+  12. OFX with zero-amount transaction → skipped
+
+  13. OFX with no LEDGERBAL (balance attribute is None)
+      → ending_balance == None
+
+EDGE CASES (OFX):
+  14. ofxparse not installed (mock ImportError) → raises ImportError with
+      clear install instructions message
+
+
+--------------------------------------------------------------------------------
+MODULE: test_parsers_detection.py (tests parsers/__init__.py)
+--------------------------------------------------------------------------------
+
+Test _detect_account_by_filename():
+  1.  "Chase1234_Activity_20250301.CSV"       → "Chase Prime Visa"
+  2.  "chase_activity_march.csv"              → "Chase Prime Visa"
+  3.  "Discover-Statement-20250301.csv"       → "Discover"
+  4.  "Apple Card Transactions - March 2025.csv" → "Apple Card"
+  5.  "apple_card_march.csv"                  → "Apple Card"
+  6.  "Citi-RecentActivity.csv"               → "Citi"
+  7.  "midamerica_checking.csv"               → "1st MidAmerica CU"
+  8.  "firstmid_statement.csv"                → "1st MidAmerica CU"
+  9.  "transactions.csv"                      → None (Capital One detected by headers)
+  10. "random_file.csv"                       → None
+
+Test _detect_account_by_headers():
+  11. Chase headers (no Merchant/Amount (USD))     → "Chase Prime Visa"
+  12. Apple Card headers (with Merchant + Amount (USD)) → "Apple Card"
+  13. Discover headers ("Trans. Date" present)     → "Discover"
+  14. Capital One headers ("Card No." + "Posted Date") → "Capital One Savor"
+  15. Citi headers ("Status" + "Debit" + "Credit") → "Citi"
+  16. Unknown headers                              → None
+
+Test _decode_bytes():
+  17. UTF-8 bytes → decoded correctly
+  18. Latin-1 bytes with é, ñ characters → decoded correctly, no replace chars
+  19. Bytes with BOM → decoded without BOM artifacts
+
+Test detect_and_parse() end-to-end:
+  20. OFX file (extension .ofx) → detected as "1st MidAmerica CU",
+      first_midamerica parser called with is_ofx=True
+  21. QFX file (extension .qfx) → same as above
+  22. Well-formed Chase CSV bytes → parsed through full pipeline
+  23. File with no detectable account (bad filename + bad headers) →
+      raises ValueError with message referencing the filename
+  24. Apple Card CSV bytes with correct filename → parsed through pipeline,
+      payment rows excluded, merchant field used
+
+
+--------------------------------------------------------------------------------
+MODULE: test_categorizer.py
+--------------------------------------------------------------------------------
+
+Use pytest.mark.parametrize extensively. Each test must assert the exact
+returned category string.
+
+SECTION A — Single-category matches (one test per major keyword rule):
+  1.  "CVS pharmacy" + negative amount + credit_card → "Pharmacy"
+  2.  "Walgreens #1234" + negative → "Pharmacy"
+  3.  "Express Scripts Rx" + negative → "Pharmacy"
+  4.  "ALDI Grocery Store" + negative → "Grocery"
+  5.  "Kroger #0042" + negative → "Grocery"
+  6.  "Trader Joe's" + negative → "Grocery"
+  7.  "McDonald's" + negative → "Restaurants"
+  8.  "DoorDash*Chipotle" + negative → "Restaurants"
+  9.  "Starbucks Store #123" + negative → "Restaurants"
+  10. "Shell Oil 00123" + negative → "Gas"
+  11. "QuikTrip #42" + negative → "Gas"
+  12. "Casey's General Store" + negative → "Gas"
+  13. "Ameren Electric" + negative → "Utilities"
+  14. "AT&T Mobility" + negative → "Utilities"
+  15. "Xfinity Internet" + negative → "Utilities"
+  16. "Apartment Rent March" + negative → "Rent"
+  17. "Property Management LLC" + negative → "Rent"
+  18. "Netflix.com" + negative → "Subscriptions"
+  19. "Spotify Premium" + negative → "Subscriptions"
+  20. "Amazon Prime*ABC123" + negative → "Subscriptions" (beats Amazon)
+  21. "APPLE.COM/BILL" + negative → "Apple / iCloud"  (beats Subscriptions)
+  22. "iCloud Storage" + negative → "Apple / iCloud"
+  23. "AppleCare Protection" + negative → "Apple / iCloud"
+  24. "Geico Auto Insurance" + negative → "Insurance"
+  25. "State Farm" + negative → "Insurance"
+  26. "Walmart Supercenter" + negative → "Walmart" (beats Grocery/Retail)
+  27. "Wal-Mart #4521" + negative → "Walmart"
+  28. "Target 0001" + negative → "Target"
+       NOTE: "target " (with space) keyword — test "Target Store" separately
+  29. "Amazon.com*XYZ123" + negative → "Amazon"
+  30. "AMZN Mktp US" + negative → "Amazon"
+  31. "Sam's Club #6274" + negative → "Sam's Club"
+  32. "Sams Club" + negative → "Sam's Club"
+  33. "Payroll Direct Deposit" + positive + "bank_account" → "Extra Income"
+  34. "IRS TREAS 310 TAX REF" + positive + "bank_account" → "Extra Income"
+  35. "Zelle From John Smith" + positive + "bank_account" → "Extra Income"
+  36. "Chase Card Payment" + negative + "bank_account" → "Internal Transfer"
+  37. "Credit Card Payment" + negative + "bank_account" → "Internal Transfer"
+  38. "Random unknown merchant XYZ" + negative → "Misc"
+
+SECTION B — Priority conflicts (verify ordering):
+  39. "Walmart Pharmacy" → "Walmart" (Walmart beats Pharmacy)
+  40. "Target Grocery" → "Target" (Target beats Grocery and Retail)
+  41. "Sam's Club Pharmacy" → "Sam's Club" (Sam's Club beats Pharmacy and Grocery)
+  42. "Amazon Prime Video" → "Subscriptions" (Subscriptions beats Amazon)
+  43. "Apple.com/bill iTunes" → "Apple / iCloud" (Apple beats Subscriptions)
+  44. "apple music" + negative → "Subscriptions" (apple music is in Subscriptions list)
+
+SECTION C — Extra Income sign/account-type guards:
+  45. "Payroll Direct Deposit" + NEGATIVE + "bank_account" → NOT "Extra Income" → "Misc"
+  46. "Payroll Direct Deposit" + POSITIVE + "credit_card" → NOT "Extra Income" → "Misc"
+  47. "IRS TREAS 310" + positive + "bank_account" → "Extra Income"
+
+SECTION D — Internal Transfer account-type guard:
+  48. "Chase Card Payment" + negative + "credit_card" → NOT "Internal Transfer" → fallthrough "Misc"
+
+SECTION E — Venmo/Zelle direction:
+  49. "Zelle To Jane Smith" + negative + "bank_account" → "Misc"
+  50. "Venmo To Chris" + negative + "bank_account" → "Misc"
+  51. "Zelle From Jane" + positive + "bank_account" → "Extra Income"
+
+SECTION F — Case insensitivity:
+  52. "NETFLIX.COM" + negative → "Subscriptions"
+  53. "walgreens 24HR" + negative → "Pharmacy"
+  54. "SHELL STATION" + negative → "Gas"
+
+SECTION G — categorize_batch():
+  55. Pass a list of 3 dicts with mixed merchants → all 3 get category key added
+  56. Pass empty list → returns empty list, no exception
+
+SECTION H — User rule override (requires DB session):
+  57. Insert a UserCategoryRule(merchant_pattern="acme store", category="Retail")
+      Call categorize("Acme Store Inc", "", -10.0, "credit_card", db=session)
+      → "Retail" (user rule wins over default)
+
+  58. User rule for "walgreens" overriding to "Retail"
+      → "Retail" returned instead of "Pharmacy"
+
+  59. categorize() with db=None → no DB query, default rules only
+
+  60. User rule pattern does not match → default categorization used
+
+
+--------------------------------------------------------------------------------
+MODULE: test_api_upload.py
+--------------------------------------------------------------------------------
+
+Use the client fixture and real CSV strings (same format as parser tests).
+
+HAPPY PATH:
+  1. Upload a valid Chase CSV
+     - POST /api/upload with multipart form
+     - Assert: 200 response
+     - Assert: response JSON is a list with one entry
+     - Assert: entry has correct account name, imported count > 0, month/year correct
+     - Assert: database now has an Account row for "Chase Prime Visa"
+     - Assert: database has a Statement row
+     - Assert: database has Transaction rows matching the CSV
+
+  2. Upload Discover CSV → same structural assertions
+
+  3. Upload Apple Card CSV → payment rows excluded, only charge/refund rows imported
+
+  4. Upload Capital One CSV
+
+  5. Upload Citi CSV with multi-line header preamble
+
+  6. Upload 1st MidAmerica CSV with Balance column
+     - Assert: statement.starting_balance and ending_balance populated
+
+  7. Upload multiple files in one request
+     - Assert: response list has one entry per file
+     - Assert: each entry references the correct account and month
+
+  8. Second upload of the same file (exact duplicates)
+     - Assert: imported==0, skipped_duplicates==N (all original count)
+     - Assert: total Transaction count in DB did not increase
+
+  9. Upload creates account if it does not exist; reuses existing if it does
+
+EDGE CASES:
+  10. Upload a completely empty CSV (headers only)
+      - Assert: 400 response with message about no transactions found
+
+  11. Upload a CSV with unrecognized headers and an ambiguous filename
+      - Assert: 400 response with message referencing the filename
+
+  12. Transactions auto-categorized as "Internal Transfer" set is_excluded=True
+
+  13. Upload file containing a mix of months → statement month/year set to
+      dominant month (most transactions)
+
+  14. Upload with transactions having amounts like "-0.001" (rounds to 0.0 after
+      2-decimal rounding for dedup) — ensure dedup key uses round(amt, 2)
+
+
+--------------------------------------------------------------------------------
+MODULE: test_api_transactions.py
+--------------------------------------------------------------------------------
+
+HAPPY PATH (all require pre-seeded data via sample_transactions fixture):
+  1. GET /api/transactions — no filters
+     - Assert: 200, items list non-empty, paginated structure present (total, pages)
+
+  2. GET /api/transactions?month=3&year=2025
+     - Assert: only correct month/year transactions returned
+
+  3. GET /api/transactions?account_id={id}
+     - Assert: only that account's transactions returned
+
+  4. GET /api/transactions?category=Grocery
+     - Assert: only Grocery transactions returned
+
+  5. GET /api/transactions?search=starbucks
+     - Assert: case-insensitive match on display_name or raw_description
+
+  6. GET /api/transactions?show_excluded=true
+     - Assert: excluded transactions included in results
+
+  7. GET /api/transactions?show_excluded=false (default)
+     - Assert: is_excluded==True transactions NOT returned
+
+  8. GET /api/transactions?page=2&page_size=2
+     - Assert: correct page returned, pages total is correct
+
+  9. GET /api/transactions?page=999
+     - Assert: 200 response with empty items list (not 404)
+
+  PATCH /api/transactions/{id}:
+  10. Change category
+      - Assert: 200 response
+      - Assert: returned transaction has updated category
+      - Assert: category_override is now True
+      - Assert: a UserCategoryRule was created for display_name pattern
+
+  11. Change display_name
+      - Assert: display_name updated, category_override NOT set to True
+
+  12. Set notes
+      - Assert: notes field updated
+
+  13. Set is_excluded=True
+      - Assert: is_excluded updated
+
+  14. PATCH non-existent transaction ID
+      - Assert: 404 response
+
+  15. PATCH changes category to same value it already is
+      - Assert: 200, category_override set True, rule upserted (not duplicate)
+
+  16. Multiple PATCHes on same transaction with same display_name
+      - Assert: only one UserCategoryRule row exists for that pattern (upsert)
+
+EDGE CASES:
+  17. GET with all filters combined (month + year + account_id + category + search)
+      - Assert: filtered correctly
+
+  18. Search term that matches nothing
+      - Assert: 200 with empty items list
+
+  19. page_size=200 (max allowed)
+      - Assert: 200 response, no 422
+
+  20. page_size=201 (above max)
+      - Assert: 422 Unprocessable Entity
+
+
+--------------------------------------------------------------------------------
+MODULE: test_api_summary.py
+--------------------------------------------------------------------------------
+
+Requires a seeded DB month: insert known transactions so totals are deterministic.
+
+HAPPY PATH:
+  1. GET /api/summary?month=3&year=2025 with seeded data
+     - Assert: total_spent equals sum of all negative (non-excluded) amounts
+     - Assert: total_income equals sum of all positive (non-excluded) amounts
+     - Assert: net == total_spent + total_income
+     - Assert: by_category dict keys are category names, values are correct sums
+     - Assert: big_box_total == sum of Walmart + Target + Amazon + Sam's Club
+
+  2. Starting/ending balance from bank statement
+     - Insert a Statement with starting_balance=5000.0, ending_balance=4200.0
+     - Assert: summary.starting_balance==5000.0, ending_balance==4200.0
+
+  3. No bank statement for that month
+     - Assert: starting_balance==None, ending_balance==None
+
+  4. is_excluded transactions EXCLUDED from totals
+     - Insert one excluded transaction with large amount
+     - Assert: it does NOT appear in total_spent or by_category
+
+  5. missing_accounts list
+     - db has 3 accounts, only 2 have transactions in the requested month
+     - Assert: missing_accounts contains the name of the 3rd account
+
+  6. by_category contains only categories present in that month's data
+     (no zero-value entries for categories with no transactions)
+
+EDGE CASES:
+  7. Month with zero transactions
+     - Assert: 200, total_spent==0.0, total_income==0.0, net==0.0, by_category=={}
+
+  8. Missing month or year query param
+     - Assert: 422 response (required params)
+
+
+--------------------------------------------------------------------------------
+MODULE: test_api_trend.py
+--------------------------------------------------------------------------------
+
+Use freezegun to freeze current date to a known point (e.g., 2025-04-01).
+Seed transactions for 3 of the last 6 months. Leave 3 months empty.
+
+  1. GET /api/trend (default 6 months)
+     - Assert: returns exactly 6 items
+     - Assert: months are in ascending chronological order
+     - Assert: label field matches "Mon YYYY" format (e.g., "Mar 2025")
+
+  2. Months with data have non-zero total_spent
+  3. Empty months have total_spent==0.0, total_income==0.0, net==0.0
+  4. ending_balance populated for months with bank statement, null otherwise
+
+  5. GET /api/trend?months=3 → exactly 3 items
+  6. GET /api/trend?months=12 → exactly 12 items
+
+  7. Year rollover: if frozen date is Jan 2025, month=6 months back must be Jul 2024
+     - Assert: first item has year==2024
+
+
+--------------------------------------------------------------------------------
+MODULE: test_api_accounts.py
+--------------------------------------------------------------------------------
+
+  1. GET /api/accounts with no data → returns []
+  2. GET /api/accounts with 3 accounts → returns list of 3, sorted by name
+  3. Account object has id, name, account_type, last_imported fields
+  4. last_imported is None before any upload, non-null after upload (integration)
+
+
+--------------------------------------------------------------------------------
+MODULE: test_api_statements.py
+--------------------------------------------------------------------------------
+
+  1. PATCH /api/statements/{id}/balances
+     - Seed statement with starting_balance=None, ending_balance=None
+     - PATCH with { "starting_balance": 3000.0, "ending_balance": 2800.0 }
+     - Assert: 200, returned object has updated values
+     - Assert: DB reflects updated values
+
+  2. PATCH only starting_balance (ending_balance not provided)
+     - Assert: only starting_balance updated, ending_balance remains None
+
+  3. PATCH only ending_balance
+     - Assert: only ending_balance updated
+
+  4. PATCH non-existent statement → 404
+
+  5. PATCH with non-numeric value → 422 (Pydantic validation)
+
+
+--------------------------------------------------------------------------------
+MODULE: test_api_category_rules.py
+--------------------------------------------------------------------------------
+
+  1. GET /api/settings/category-rules with no rules → []
+
+  2. GET /api/settings/category-rules with seeded rules
+     - Assert: returned in descending created_at order
+     - Assert: all fields (id, merchant_pattern, category, created_at) present
+
+  3. DELETE /api/settings/category-rules/{id}
+     - Seed one rule
+     - DELETE it
+     - Assert: 200 {"ok": True}
+     - Assert: DB has 0 rules
+
+  4. DELETE non-existent rule → 404
+
+  5. After PATCH /api/transactions/{id} changes a category, a rule is created
+     (integration: verify GET /api/settings/category-rules returns it)
+
+
+--------------------------------------------------------------------------------
+MODULE: test_integration.py — FULL END-TO-END SCENARIOS
+--------------------------------------------------------------------------------
+
+These tests exercise multiple API layers together in a single scenario.
+Each test starts with a clean DB via the db fixture.
+
+SCENARIO 1: Full month import and summary
+  1. Upload Chase CSV (5 transactions: Starbucks, Walmart, Netflix, Amazon Prime, rent)
+  2. Upload Discover CSV (3 transactions: Kroger, Shell, Geico)
+  3. Upload 1st MidAmerica CU CSV (2 transactions, with balance column)
+  4. GET /api/summary?month={month}&year={year}
+  5. Assert:
+     - total_spent is sum of all negative transactions across all 3 files
+     - "Walmart" category exists in by_category
+     - "Subscriptions" contains Netflix
+     - "Amazon" is separate from "Subscriptions" (Amazon regular purchase)
+     - "Amazon Prime" subscription is in "Subscriptions", not "Amazon"
+     - starting_balance and ending_balance come from bank statement
+     - missing_accounts lists the other 3 accounts (Capital One, Apple, Citi)
+
+SCENARIO 2: Duplicate detection across separate uploads of the same file
+  1. Upload Chase CSV with 3 transactions
+  2. Upload same Chase CSV again
+  3. Assert: second upload result shows imported==0, skipped_duplicates==3
+  4. Assert: DB has exactly 3 transactions total for that account
+
+SCENARIO 3: Category override persists across imports
+  1. Upload Chase CSV with a McDonald's transaction; auto-categorized as "Restaurants"
+  2. PATCH the transaction to category="Misc"
+  3. Assert: UserCategoryRule created for "mcdonald's" → "Misc"
+  4. Upload another Chase CSV with another McDonald's transaction
+  5. GET /api/transactions for new transaction
+  6. Assert: new McDonald's transaction is categorized as "Misc" (user rule applied)
+
+SCENARIO 4: Trend graph spans year boundary
+  1. Use freezegun to freeze to 2025-03-01
+  2. Seed transactions for Sept/Oct/Nov/Dec 2024 and Jan/Feb 2025
+  3. GET /api/trend?months=6
+  4. Assert: labels are "Oct 2024", "Nov 2024", "Dec 2024", "Jan 2025",
+             "Feb 2025", "Mar 2025" (or adjustment per freeze date)
+
+SCENARIO 5: Internal Transfer auto-exclusion
+  1. Upload 1st MidAmerica CU CSV with a transaction matching "Chase Card Payment"
+  2. Assert: that transaction has is_excluded==True
+  3. Assert: that transaction does NOT appear in /api/summary total_spent
+
+SCENARIO 6: Missing accounts warning
+  1. Pre-create 6 Account rows (all standard accounts)
+  2. Upload only 1 account's CSV
+  3. GET /api/summary
+  4. Assert: missing_accounts list has exactly 5 entries
+
+
+--------------------------------------------------------------------------------
+TESTING GUIDELINES & ADDITIONAL REQUIREMENTS
+--------------------------------------------------------------------------------
+
+COVERAGE TRAPS TO AVOID:
+  - The `google_sheets.py` module is excluded from coverage because it requires
+    live Google OAuth. Use unittest.mock.patch for any test that touches:
+    POST /api/export/google-sheets
+    Mock _get_sheets_service() to return a MagicMock, verify API calls were made.
+
+  - OFX parsing uses ofxparse; always mock OfxParser.parse() — never require
+    a real OFX file. Use unittest.mock.patch.
+
+  - datetime.utcnow() calls in main.py affect created_at / imported_at. Use
+    freezegun to freeze time when asserting on these fields.
+
+  - SQLAlchemy lazy loading can cause DetachedInstanceError in tests if the
+    session is closed before accessing relationships. Always access
+    transaction.account.name INSIDE the session scope, or use joinedload().
+
+PARAMETRIZE USAGE:
+  - Use @pytest.mark.parametrize for all categorizer tests (Section A–F above)
+    and parser edge cases. Never repeat boilerplate test bodies.
+
+ASSERTION QUALITY:
+  - Never assert only that a response is 200. Also assert the response body shape.
+  - For list responses, assert len() AND at least one field of the first item.
+  - For error responses, assert both the status code AND the detail message
+    contains a meaningful substring (e.g., filename, field name).
+
+DATABASE STATE ASSERTIONS:
+  - After every write operation (upload, PATCH), query the DB directly from the
+    `db` fixture session and assert the persisted state, not just the API response.
+    (The API response could be correct while the DB write is wrong.)
+
+NAMING CONVENTION:
+  - All test functions: test_{what}_{condition}_[expected_outcome]
+  - e.g.: test_chase_parser_blank_amount_is_skipped
+          test_categorizer_amazon_prime_returns_subscriptions
+          test_api_upload_duplicate_file_skips_all_rows
+
+AFTER EACH TEST FILE:
+  - Run: python -m pytest tests/test_{module}.py -v --tb=short
+  - If any test fails: fix code or test, re-run until all pass
+  - Then run: python -m pytest tests/ --cov=. --cov-report=term-missing -v
+    and confirm running coverage does not drop
+
+FINAL VALIDATION:
+  After all individual test files pass:
+  - Run the full suite: python -m pytest tests/ --cov=. --cov-report=term-missing --cov-config=.coveragerc -v
+  - The coverage report MUST show ≥ 95% total
+  - If below 95%, identify uncovered lines from the report and write additional
+    targeted tests for those specific branches
+  - Re-run until the threshold is met
+
+================================================================================
+END OF TESTING PROMPT
+================================================================================

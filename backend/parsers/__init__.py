@@ -1,0 +1,121 @@
+"""
+Parser package — auto-detects statement source and delegates to the correct parser.
+"""
+from __future__ import annotations
+
+import io
+import re
+from typing import Any
+
+import chardet
+
+from parsers.chase import parse as parse_chase
+from parsers.discover import parse as parse_discover
+from parsers.apple_card import parse as parse_apple_card
+from parsers.capital_one import parse as parse_capital_one
+from parsers.citi import parse as parse_citi
+from parsers.first_midamerica import parse as parse_first_midamerica
+
+ACCOUNT_MAP: dict[str, dict[str, Any]] = {
+    "Chase Prime Visa": {
+        "account_type": "credit_card",
+        "parser": parse_chase,
+    },
+    "Discover": {
+        "account_type": "credit_card",
+        "parser": parse_discover,
+    },
+    "Apple Card": {
+        "account_type": "credit_card",
+        "parser": parse_apple_card,
+    },
+    "Capital One Savor": {
+        "account_type": "credit_card",
+        "parser": parse_capital_one,
+    },
+    "Citi": {
+        "account_type": "credit_card",
+        "parser": parse_citi,
+    },
+    "1st MidAmerica CU": {
+        "account_type": "bank_account",
+        "parser": parse_first_midamerica,
+    },
+}
+
+
+def _decode_bytes(raw: bytes) -> str:
+    """Detect encoding and return decoded string."""
+    detected = chardet.detect(raw)
+    encoding = detected.get("encoding") or "utf-8"
+    return raw.decode(encoding, errors="replace")
+
+
+def _detect_account_by_filename(filename: str) -> str | None:
+    fname = filename.lower()
+    if re.search(r"chase.*activity", fname):
+        return "Chase Prime Visa"
+    if "discover" in fname:
+        return "Discover"
+    if "apple card" in fname or "apple_card" in fname:
+        return "Apple Card"
+    if "citi" in fname:
+        return "Citi"
+    if "1stmidamerica" in fname or "first_mid" in fname or "firstmid" in fname or "midamerica" in fname:
+        return "1st MidAmerica CU"
+    # Capital One uses a generic "transactions.csv" — detect by columns later
+    return None
+
+
+def _detect_account_by_headers(text: str) -> str | None:
+    """Inspect the first few lines of CSV text to match column headers."""
+    first_2k = text[:2048].lower()
+    # Capital One: has "Card No." column
+    if "card no." in first_2k and "posted date" in first_2k:
+        return "Capital One Savor"
+    # Chase: "Transaction Date" + "Post Date" + "Type" + "Amount" (single Amount col)
+    if "transaction date" in first_2k and "post date" in first_2k and "type" in first_2k and "amount" in first_2k:
+        # Apple Card also has Transaction Date but includes "Merchant" and "Amount (USD)"
+        if "merchant" in first_2k and "amount (usd)" in first_2k:
+            return "Apple Card"
+        return "Chase Prime Visa"
+    # Discover: "Trans. Date"
+    if "trans. date" in first_2k:
+        return "Discover"
+    # Citi: "Status" column header
+    if "status" in first_2k and "debit" in first_2k and "credit" in first_2k:
+        return "Citi"
+    return None
+
+
+def detect_and_parse(filename: str, raw_bytes: bytes):
+    """
+    Detect the account source and parse the file.
+    Returns (account_name, parsed_rows, starting_balance, ending_balance).
+    Each parsed_row is a dict with keys:
+        date (date), raw_description (str), display_name (str), amount (float),
+        original_institution_category (str|None), transaction_type (str)
+    """
+    is_ofx = filename.lower().endswith((".ofx", ".qfx"))
+
+    if is_ofx:
+        # Only the bank account uses OFX
+        account_name = "1st MidAmerica CU"
+        info = ACCOUNT_MAP[account_name]
+        rows, start_bal, end_bal = info["parser"](raw_bytes, is_ofx=True)
+        return account_name, rows, start_bal, end_bal
+
+    text = _decode_bytes(raw_bytes)
+
+    account_name = _detect_account_by_filename(filename)
+    if account_name is None:
+        account_name = _detect_account_by_headers(text)
+    if account_name is None:
+        raise ValueError(
+            f"Could not auto-detect account for '{filename}'. "
+            "Please rename the file or check column headers."
+        )
+
+    info = ACCOUNT_MAP[account_name]
+    rows, start_bal, end_bal = info["parser"](text)
+    return account_name, rows, start_bal, end_bal

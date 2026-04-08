@@ -1,0 +1,69 @@
+# FinHub — Centralized Personal Finance Dashboard
+
+A local web app that aggregates monthly statements from Chase, Discover, Apple Card, Capital One, Citi, and 1st MidAmerica Credit Union into a single unified dashboard with auto-categorization, trend tracking, and Google Sheets export.
+
+## Prerequisites
+
+- **Python 3.11+**
+- **Node.js 18+**
+
+## Quick Start
+
+### 1. Backend
+
+```bash
+cd backend
+pip install -r requirements.txt
+python -m uvicorn main:app --reload --host 127.0.0.1 --port 8000
+```
+
+### 2. Frontend
+
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+### 3. Open the app
+
+Navigate to **http://localhost:5173**
+
+## Usage
+
+1. **Upload** — Drag-and-drop your monthly CSV/OFX/QFX statement files. The app auto-detects the source bank/card.
+2. **Transactions** — View all transactions sorted by date. Change categories with the inline dropdown.
+3. **Dashboard** — See monthly summaries, category breakdowns, bank balance tracking, and a 6-month trend chart.
+4. **Export** — Push any month's data to Google Sheets.
+
+## Supported Statement Formats
+
+| Institution           | Format    | Detection                                   |
+| --------------------- | --------- | ------------------------------------------- |
+| Chase Prime Visa      | CSV       | Filename: `Chase*_Activity_*.CSV`           |
+| Discover              | CSV       | Filename: `Discover-Statement-*.csv`        |
+| Apple Card            | CSV       | Filename: `Apple Card Transactions - *.csv` |
+| Capital One Savor     | CSV       | Column headers: `Card No.`, `Posted Date`   |
+| Citi                  | CSV       | Filename: `Citi-*.csv`                      |
+| 1st MidAmerica CU    | CSV / OFX | Filename or `.ofx`/`.qfx` extension        |
+
+## Google Sheets Export Setup
+
+1. Go to [console.cloud.google.com](https://console.cloud.google.com)
+2. Enable the **Google Sheets API**
+3. Create **OAuth 2.0 credentials** (Desktop app type)
+4. Download `credentials.json` → place in `backend/`
+5. On first export, a browser window will open for authorization
+6. The token is cached locally in `backend/token.json`
+
+## Categories
+
+Grocery · Restaurants · Retail · Pharmacy · Gas · Utilities · Rent · Subscriptions · Apple / iCloud · Insurance · Walmart · Target · Amazon · Sam's Club · Extra Income · Internal Transfer · Misc
+
+**Big Box Stores** is a computed roll-up of Walmart + Target + Amazon + Sam's Club.
+
+## Security
+
+- The backend binds to `127.0.0.1` only — not exposed to the network
+- All data stays local in `data/finhub.db` (SQLite)
+- No financial data is sent externally except via explicit Google Sheets export

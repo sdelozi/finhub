@@ -1,0 +1,586 @@
+================================================================================
+FINHUB — CENTRALIZED PERSONAL FINANCE APP
+FULL IMPLEMENTATION PROMPT
+================================================================================
+
+PROJECT OVERVIEW
+----------------
+Build a full-stack local web application called "FinHub" that aggregates monthly
+financial statements from multiple credit cards and a bank account into a single
+unified dashboard. The app runs locally on the user's machine via a Python backend
+and React frontend.
+
+
+--------------------------------------------------------------------------------
+TECH STACK
+--------------------------------------------------------------------------------
+
+Backend:
+  - Python 3.11+
+  - FastAPI (REST API + file upload handling)
+  - SQLite (via SQLAlchemy ORM) for persistent local storage
+  - Pandas for CSV/OFX parsing and data manipulation
+  - Google API Python Client (for Google Sheets export)
+  - uvicorn as the ASGI server
+
+Frontend:
+  - React 18 (Vite-based project)
+  - TypeScript
+  - TailwindCSS for styling
+  - Recharts for graphs/trend visualization
+  - React Table (TanStack Table v8) for the editable transaction list
+  - React Query for API state management
+
+Project structure:
+  finhub/
+  ├── backend/
+  │   ├── main.py               (FastAPI app entry point)
+  │   ├── database.py           (SQLAlchemy setup, SQLite)
+  │   ├── models.py             (ORM models)
+  │   ├── schemas.py            (Pydantic schemas)
+  │   ├── parsers/
+  │   │   ├── chase.py
+  │   │   ├── discover.py
+  │   │   ├── apple_card.py
+  │   │   ├── capital_one.py
+  │   │   ├── citi.py
+  │   │   └── first_midamerica.py
+  │   ├── categorizer.py        (keyword-based auto-categorization logic)
+  │   ├── google_sheets.py      (Google Sheets export logic)
+  │   └── requirements.txt
+  ├── frontend/
+  │   ├── src/
+  │   │   ├── App.tsx
+  │   │   ├── pages/
+  │   │   │   ├── Dashboard.tsx
+  │   │   │   ├── Transactions.tsx
+  │   │   │   ├── Upload.tsx
+  │   │   │   └── Settings.tsx
+  │   │   ├── components/
+  │   │   │   ├── TransactionTable.tsx
+  │   │   │   ├── CategoryPill.tsx
+  │   │   │   ├── TrendChart.tsx
+  │   │   │   ├── BalanceSummary.tsx
+  │   │   │   ├── MonthSelector.tsx
+  │   │   │   └── ExportButton.tsx
+  │   │   └── api/
+  │   │       └── client.ts
+  │   └── package.json
+  ├── data/
+  │   └── finhub.db             (auto-created SQLite database)
+  └── README.md
+
+
+--------------------------------------------------------------------------------
+STATEMENT FILE FORMATS (CRITICAL — PARSE EXACTLY AS DESCRIBED)
+--------------------------------------------------------------------------------
+
+Each institution exports CSV files with slightly different column structures.
+The parser for each must handle these exact formats. Detect the source by the
+filename pattern or column headers as a fallback.
+
+1. CHASE (Prime Visa)
+   - File format: CSV
+   - Typical filename: "Chase[XXXX]_Activity_YYYYMMDD.CSV"
+   - Columns: Transaction Date, Post Date, Description, Category, Type, Amount
+   - Amount: negative = charge, positive = payment/credit
+   - Date format: MM/DD/YYYY
+
+2. DISCOVER
+   - File format: CSV
+   - Typical filename: "Discover-Statement-YYYYMMDD.csv"
+   - Columns: Trans. Date, Post Date, Description, Amount, Category
+   - Amount: positive = charge, negative = credit/payment (OPPOSITE of Chase)
+   - Date format: MM/DD/YYYY
+
+3. APPLE CARD
+   - File format: CSV
+   - Typical filename: "Apple Card Transactions - MMMM YYYY.csv"
+   - Columns: Transaction Date, Clearing Date, Description, Merchant, Category,
+              Type, Amount (USD)
+   - Amount: positive = charge, negative = credit
+   - The "Merchant" column is cleaner than "Description" — use Merchant for
+     categorization matching, fall back to Description
+   - Date format: MM/DD/YYYY
+
+4. CAPITAL ONE (Savor Card)
+   - File format: CSV
+   - Typical filename: "transactions.csv" (generic — detect by columns)
+   - Columns: Transaction Date, Posted Date, Card No., Description, Category,
+              Debit, Credit
+   - Charges are in "Debit" column, payments/credits in "Credit" column
+   - Both are positive numbers; represent as positive debit, negative credit
+     internally
+   - Date format: YYYY-MM-DD
+
+5. CITI
+   - File format: CSV
+   - Typical filename: "Citi-RecentActivity.csv" or similar
+   - Columns: Status, Date, Description, Debit, Credit
+   - Same Debit/Credit split model as Capital One
+   - Date format: MM/DD/YYYY
+   - May have a multi-line header (Citi sometimes prepends account summary rows
+     before the actual CSV headers — skip rows until the "Status" header is found)
+
+6. 1ST MIDAMERICA CREDIT UNION (Bank Account)
+   - File formats to support: CSV and OFX/QFX
+   - CSV columns (if exported as CSV): Date, Description, Amount, Balance
+     (running balance column may exist — capture it)
+   - OFX/QFX: Parse using the ofxparse library; extract DTPOSTED, TRNAMT, NAME,
+     MEMO, and BALAMT from the LEDGERBAL element when present
+   - Amount: positive = deposit/credit, negative = withdrawal/debit
+   - This is the PRIMARY source for starting and ending balance data
+   - Date format: MM/DD/YYYY (CSV) or YYYYMMDD (OFX)
+
+GENERAL PARSING RULES:
+  - Strip whitespace from all string fields
+  - Normalize all dates to ISO 8601 (YYYY-MM-DD) internally
+  - Normalize all amounts to a signed float where:
+      positive = money coming IN (payment, deposit, refund, cashback)
+      negative = money going OUT (purchase, charge, withdrawal)
+  - Store the original raw description AND a cleaned display name
+  - Detect and skip duplicate transactions on import (match on: date + description
+    + amount + source account). Show a count of skipped duplicates to the user.
+  - Handle rows where amount is blank or zero by skipping them
+
+
+--------------------------------------------------------------------------------
+DATABASE SCHEMA
+--------------------------------------------------------------------------------
+
+Table: accounts
+  - id (PK)
+  - name (e.g., "Chase Prime Visa", "Discover", "Apple Card", "Capital One Savor",
+               "Citi", "1st MidAmerica CU")
+  - account_type (ENUM: "credit_card", "bank_account")
+  - last_imported (datetime)
+
+Table: statements
+  - id (PK)
+  - account_id (FK → accounts)
+  - month (integer 1–12)
+  - year (integer)
+  - filename (original uploaded filename)
+  - imported_at (datetime)
+  - starting_balance (float, nullable — populated from bank OFX or manually set)
+  - ending_balance (float, nullable)
+
+Table: transactions
+  - id (PK)
+  - statement_id (FK → statements)
+  - account_id (FK → accounts)
+  - date (date)
+  - raw_description (text)
+  - display_name (text — cleaned/shortened version)
+  - amount (float — signed, per normalization rules above)
+  - category (text — from CATEGORIES list below)
+  - category_override (boolean, default false — true if user manually changed it)
+  - original_institution_category (text — the category from the source file, if any)
+  - notes (text, nullable — user-editable free text per transaction)
+  - is_excluded (boolean, default false — lets user exclude from summaries)
+  - created_at (datetime)
+
+
+--------------------------------------------------------------------------------
+CATEGORIES (EXACT NAMES — use these strings throughout the app)
+--------------------------------------------------------------------------------
+
+  "Grocery"
+  "Restaurants"
+  "Retail"
+  "Pharmacy"
+  "Gas"
+  "Utilities"
+  "Rent"
+  "Subscriptions"
+  "Apple / iCloud"
+  "Insurance"
+  "Walmart"                  ← also rolls up into "Big Box Stores"
+  "Target"                   ← also rolls up into "Big Box Stores"
+  "Amazon"                   ← also rolls up into "Big Box Stores"
+  "Sam's Club"               ← also rolls up into "Big Box Stores"
+  "Extra Income"
+  "Misc"
+
+"Big Box Stores" is a computed roll-up for display/reporting only — not stored
+as a category itself. Individual Walmart/Target/Amazon/Sam's Club categories
+are stored at the transaction level.
+
+
+--------------------------------------------------------------------------------
+AUTO-CATEGORIZATION LOGIC
+--------------------------------------------------------------------------------
+
+Implement a keyword-matching categorizer in categorizer.py. Match against the
+normalized (lowercased, trimmed) display_name and raw_description fields.
+Evaluate rules in order; use the first match. If no rule matches, assign "Misc".
+
+KEYWORD RULES (implement these in a data structure, not hardcoded if/else):
+
+  "Pharmacy":
+    keywords: ["cvs", "walgreens", "rite aid", "pharmacy", "rxcrossroads",
+               "express scripts", "rx ", "duane reade"]
+
+  "Grocery":
+    keywords: ["aldi", "kroger", "schnucks", "ruler foods", "whole foods",
+               "trader joe", "meijer", "publix", "sprouts", "jewel",
+               "dominick", "fresh market", "grocery", "supermarket",
+               "food lion", "harris teeter", "save a lot", "hyvee", "hy-vee"]
+
+  "Restaurants":
+    keywords: ["mcdonald", "taco bell", "chick-fil-a", "chipotle", "subway",
+               "starbucks", "dunkin", "doordash", "uber eats", "grubhub",
+               "pizza", "burger", "wendy", "arby", "panera", "olive garden",
+               "applebee", "red lobster", "buffalo wild wings", "domino",
+               "papa john", "little caesars", "sonic", "dairy queen",
+               "popeyes", "raising cane", "zaxby", "wingstop", "culver",
+               "five guys", "shake shack", "panda express", "qdoba",
+               "moe's", "jimmy john", "jersey mike", "firehouse subs",
+               "instacart" (only if merchant suggests food delivery)]
+
+  "Retail":
+    keywords: ["macy", "kohl", "jcpenney", "nordstrom", "gap", "old navy",
+               "h&m", "forever 21", "tj maxx", "marshalls", "ross", "burlington",
+               "best buy", "homegoods", "bed bath", "michaels",
+               "hobby lobby", "jo-ann", "dollar tree", "dollar general",
+               "five below", "gaming", "steam", "gamestop", "ebay",
+               "etsy", "chewy", "petco", "petsmart", "ulta", "sephora"]
+
+  "Gas":
+    keywords: ["shell", "bp ", "exxon", "mobil", "chevron", "marathon",
+               "sunoco", "circle k", "speedway", "quiktrip", "qt ",
+               "casey's", "kwik trip", "pilot", "flying j", "loves",
+               "wawa", "racetrac", "fuel", "gasoline", "conoco"]
+
+  "Utilities":
+    keywords: ["ameren", "spire", "at&t", "verizon", "t-mobile", "xfinity",
+               "comcast", "spectrum", "cox comm", "electric", "gas bill",
+               "water bill", "internet", "utilities", "directv", "dish network",
+               "comed", "nicor", "peoples energy"]
+
+  "Rent":
+    keywords: ["rent", "apartment", "leasing", "property management",
+               "realty", "housing", "landlord", "zillow rent"]
+    NOTE: Rent is often a bank transfer or check — also flag high outbound
+    transfers over $400 from the bank account as potential rent for user review.
+
+  "Subscriptions":
+    keywords: ["netflix", "hulu", "disney+", "hbo", "max ", "peacock",
+               "paramount+", "spotify", "pandora", "tidal", "youtube premium",
+               "amazon prime", "adobe", "microsoft 365", "office 365",
+               "dropbox", "google one", "playstation plus", "xbox game pass",
+               "nintendo", "crunchyroll", "twitch", "patreon", "duolingo",
+               "audible", "kindle unlimited", "sirius xm", "apple tv+",
+               "apple music", "apple arcade", "apple one", "discord"]
+
+  "Apple / iCloud":
+    keywords: ["apple.com/bill", "apple cash", "icloud", "apple care",
+               "applecare", "apple subscription", "itunes"]
+    NOTE: If the transaction comes from the Apple Card account itself, it is
+    likely a payment — do not auto-categorize Apple Card payments as purchases.
+
+  "Insurance":
+    keywords: ["geico", "state farm", "allstate", "progressive", "liberty mutual",
+               "nationwide", "usaa", "lemonade", "renters insurance",
+               "auto insurance", "car insurance", "insurance premium",
+               "travelers", "farmers insurance", "american family",
+               "hippo insurance", "toggle insurance", "sure renters"]
+
+  "Walmart":
+    keywords: ["walmart", "wal-mart"]
+
+  "Target":
+    keywords: ["target"]
+    NOTE: Match whole-word "target " or beginning of merchant — avoid false
+    positives on words like "targeted".
+
+  "Amazon":
+    keywords: ["amazon", "amzn"]
+    NOTE: Exclude "Amazon Prime" if already matched to Subscriptions — use
+    priority ordering so Subscriptions wins for "amazon prime".
+
+  "Sam's Club":
+    keywords: ["sam's club", "sams club"]
+
+  "Extra Income":
+    keywords: ["payroll", "direct deposit", "salary", "wages", "zelle from",
+               "venmo from", "cashback", "cash back reward", "deposit from",
+               "tax refund", "irs treas", "interest earned", "dividend",
+               "reimbursement", "refund"]
+    NOTE: Only apply "Extra Income" to POSITIVE amounts (money coming in).
+    Positive amounts from a credit card source = payment/credit. Use account
+    type + sign to disambiguate.
+
+PRIORITY OVERRIDE RULES:
+  - "Apple / iCloud" beats "Subscriptions" for apple.com/bill and applecare
+  - "Subscriptions" beats "Amazon" for "amazon prime"
+  - "Sam's Club" beats "Grocery" and "Retail"
+  - "Walmart" beats "Grocery" and "Retail"
+  - "Target" beats "Retail"
+  - "Extra Income" only applies to transactions with amount > 0
+
+LEARNING / OVERRIDE PERSISTENCE:
+  - When a user manually recategorizes a transaction, store the mapping:
+    (normalized merchant name → new category) in a user_category_rules table.
+  - On future imports, apply saved user rules BEFORE the default keyword rules.
+  - Allow users to view and delete their custom rules in Settings.
+
+Table: user_category_rules
+  - id (PK)
+  - merchant_pattern (text — lowercased merchant name or substring)
+  - category (text)
+  - created_at (datetime)
+
+
+--------------------------------------------------------------------------------
+API ENDPOINTS (FastAPI)
+--------------------------------------------------------------------------------
+
+POST   /api/upload
+  - Accepts multipart form upload of one or more statement files
+  - Auto-detects source account by filename pattern + header inspection
+  - Parses, normalizes, deduplicates, and inserts transactions
+  - Returns: { imported: int, skipped_duplicates: int, account: str, month: int, year: int }
+
+GET    /api/transactions
+  - Query params: month, year, account_id (optional), category (optional),
+                  search (optional text search), page, page_size
+  - Returns paginated transaction list sorted by date ASC
+
+PATCH  /api/transactions/{id}
+  - Body: { category?, display_name?, notes?, is_excluded? }
+  - Sets category_override = true when category is changed
+  - Returns updated transaction
+
+GET    /api/summary
+  - Query params: month, year
+  - Returns:
+    {
+      total_spent: float,
+      total_income: float,
+      net: float,
+      by_category: { [category]: float },
+      big_box_total: float,
+      starting_balance: float | null,
+      ending_balance: float | null,
+      accounts: [{ name, transaction_count, total }]
+    }
+
+GET    /api/trend
+  - Query params: months (integer, default 6)
+  - Returns array of monthly summary objects for trend graph
+
+GET    /api/accounts
+  - Returns list of all accounts with last import info
+
+PATCH  /api/statements/{id}/balances
+  - Body: { starting_balance?, ending_balance? }
+  - Allows manual entry of start/end balance when not auto-detected
+
+POST   /api/export/google-sheets
+  - Body: { month: int, year: int, spreadsheet_id?: str }
+  - Exports the selected month's data to Google Sheets
+  - If spreadsheet_id is supplied, appends a new sheet tab; otherwise creates
+    a new spreadsheet and returns its URL
+
+GET    /api/settings/category-rules
+DELETE /api/settings/category-rules/{id}
+
+
+--------------------------------------------------------------------------------
+FRONTEND PAGES
+--------------------------------------------------------------------------------
+
+1. UPLOAD PAGE (/upload)
+   - Drag-and-drop zone accepting multiple files simultaneously
+   - Shows auto-detected account name per file before confirming import
+   - Displays import results (imported count, duplicates skipped, any errors)
+   - Manual override to select account type if auto-detection is uncertain
+
+2. TRANSACTIONS PAGE (/transactions)
+   - Month/Year selector at top
+   - Filter bar: account, category, search text, show/hide excluded
+   - Table columns: Date | Account | Merchant | Amount | Category | Notes
+   - Category column uses a dropdown pill (CategoryPill component) — clicking
+     it opens an inline dropdown with all category options
+   - Amount column: red for negative (spending), green for positive (income)
+   - Row context menu or action column: Edit display name, add note, exclude
+   - Pagination (50 rows default)
+   - Inline category edit saves immediately via PATCH /api/transactions/{id}
+
+3. DASHBOARD PAGE (/ — default)
+   - Month selector at top (defaults to current month)
+   - Balance Summary card: Starting Balance | Ending Balance | Net Change
+     (populated from bank statement data; manual entry if not available)
+   - Spending breakdown cards by category (sorted by spend, descending)
+   - Big Box Stores card showing Amazon + Walmart + Target + Sam's Club total
+     with expandable breakdown
+   - Trend line chart (Recharts): x-axis = past 6 months, y-axis = total spend
+     per month, with secondary line for total income if desired
+   - Per-account summary table for selected month
+   - "Export to Google Sheets" button
+
+4. SETTINGS PAGE (/settings)
+   - Google Sheets API configuration (credentials.json upload or OAuth flow)
+   - Custom category rules table (view + delete)
+   - Ability to rename accounts
+   - Data management: delete a specific month's data, clear all data
+
+
+--------------------------------------------------------------------------------
+BALANCE TRACKING
+--------------------------------------------------------------------------------
+
+- Starting balance = the balance at the start of the statement month
+- Ending balance = the balance at the end of the statement month
+- For 1st MidAmerica CU:
+  - If OFX/QFX is used, extract LEDGERBAL value as ending_balance
+  - If CSV includes a running Balance column, use the FIRST row's balance
+    (before transactions) as starting_balance and LAST row as ending_balance
+  - Allow user to manually input on the statement record if not parseable
+- For credit cards: ending balance is NOT tracked (it is not a bank balance).
+  Credit card data contributes to spending totals only.
+- Trend graph for balance uses only the bank account (1st MidAmerica CU)
+  ending_balance values across months.
+
+
+--------------------------------------------------------------------------------
+GOOGLE SHEETS EXPORT
+--------------------------------------------------------------------------------
+
+Authentication:
+  - Use Google OAuth 2.0 with the Sheets API scope
+  - Store credentials.json (downloaded from Google Cloud Console) in backend/
+  - Cache the token in backend/token.json after first OAuth flow
+  - Guide user through setup in Settings page with step-by-step instructions
+
+Export structure per month (each month = one sheet tab named "YYYY-MM"):
+  Row 1: Title — "FinHub Export — [Month] [Year]"
+  Row 2: blank
+  Row 3–4: Summary section
+    | Total Spent | Total Income | Net | Starting Balance | Ending Balance |
+  Row 5: blank
+  Row 6: Category Breakdown header
+    | Category | Amount |
+  Rows 7–N: One row per category (sorted by amount descending)
+  Row N+1: blank
+  Row N+2: Big Box Breakdown
+    | Amazon | Walmart | Target | Sam's Club | Combined Total |
+  Row N+3: blank
+  Row N+4: Transaction header
+    | Date | Account | Merchant | Amount | Category | Notes |
+  Rows N+5–end: All transactions for that month, sorted by date
+
+Formatting:
+  - Bold headers
+  - Currency format for all amount cells
+  - Red fill for spending rows, green fill for income rows (light shading)
+  - Auto-resize columns
+
+
+--------------------------------------------------------------------------------
+RUNNING THE APP
+--------------------------------------------------------------------------------
+
+Provide a README.md with:
+
+1. Prerequisites: Python 3.11+, Node 18+
+
+2. Backend setup:
+   cd backend
+   pip install -r requirements.txt
+   uvicorn main:app --reload --port 8000
+
+3. Frontend setup:
+   cd frontend
+   npm install
+   npm run dev
+   (Vite dev server runs on http://localhost:5173 and proxies /api to :8000)
+
+4. Google Sheets setup:
+   - Go to console.cloud.google.com
+   - Enable Google Sheets API
+   - Create OAuth 2.0 credentials (Desktop app)
+   - Download credentials.json → place in backend/
+   - On first export, a browser window will open for authorization
+
+5. Accessing the app: http://localhost:5173
+
+
+--------------------------------------------------------------------------------
+EDGE CASES & IMPLEMENTATION NOTES
+--------------------------------------------------------------------------------
+
+1. Credit card payments from bank account: When a bank statement shows a
+   payment to "Chase" or "Discover", do NOT count it as spending — these are
+   balance transfers between accounts already tracked. Mark these as "Internal
+   Transfer" and exclude from net calculations by default. Keywords to flag:
+   ["chase card", "discover card", "capital one payment", "citi payment",
+   "apple card payment", "credit card payment", "payment thank you"].
+
+2. Refunds/returns: Amount will be positive on a credit card statement.
+   Auto-categorize as the same merchant category but flag as a return.
+   Include a transaction_type field: ENUM("charge", "payment", "refund",
+   "transfer", "deposit").
+
+3. Partial month imports: If not all statements are uploaded for a given month,
+   the dashboard should show a notice indicating which accounts have missing data.
+
+4. Overlapping categories: Some merchants appear in multiple categories (e.g.,
+   Walmart sells groceries AND pharmacy AND retail). The user's explicit
+   preference is to categorize as "Walmart" — do not split by purchase type.
+
+5. Case sensitivity: All keyword matching must be case-insensitive.
+
+6. File encoding: Accept UTF-8 and Latin-1 encoded CSVs (Citi is known to
+   export in Latin-1). Use chardet library to detect encoding.
+
+7. Apple Card payments: Transactions on the Apple Card statement that are
+   labeled "Payment" in the Type column are payments toward the balance —
+   skip these from spending summaries.
+
+8. Venmo / Zelle / CashApp: These are common on bank statements. If the
+   description starts with "Zelle from" or "Venmo from [NAME]" — categorize as
+   "Extra Income". If "Zelle to" or "Venmo to" — categorize as "Misc" and flag
+   for user review (the user may want to manually set a category).
+
+9. Security: This app handles sensitive financial data. Ensure:
+   - The FastAPI server binds to 127.0.0.1 only (never 0.0.0.0)
+   - The SQLite database file is stored in the local /data directory
+   - No financial data is sent to any external service except the explicit
+     Google Sheets export
+   - The Google OAuth token is stored only in backend/token.json locally
+   - No logging of transaction amounts or descriptions to console in production
+
+10. Error handling: If a file fails to parse, surface a clear error indicating
+    which file failed and why (e.g., "Unexpected column headers — expected
+    'Trans. Date' for Discover format"). Do not silently skip files.
+
+
+--------------------------------------------------------------------------------
+IMPLEMENTATION ORDER (suggested for efficiency)
+--------------------------------------------------------------------------------
+
+Phase 1 — Core pipeline:
+  1. Set up SQLite models and SQLAlchemy
+  2. Implement all 6 parsers
+  3. Implement categorizer with keyword rules
+  4. Implement /api/upload and /api/transactions endpoints
+  5. Build Transactions page in React (table + category dropdown)
+
+Phase 2 — Dashboard:
+  6. Implement /api/summary and /api/trend endpoints
+  7. Build Dashboard with category cards, balance summary, trend chart
+
+Phase 3 — Polish:
+  8. User category rule persistence and Settings page
+  9. Manual balance entry
+  10. Duplicate detection, error surfacing, upload feedback
+
+Phase 4 — Export:
+  11. Google Sheets export endpoint and Settings OAuth flow
+  12. Export button on Dashboard
+
+================================================================================
+END OF PROMPT
+================================================================================
