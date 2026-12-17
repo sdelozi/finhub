@@ -31,10 +31,10 @@ Navigate to **http://localhost:5173**
 
 ## Usage
 
-1. **Upload** — Drag-and-drop your monthly CSV/OFX/QFX statement files. The app auto-detects the source bank/card.
+1. **Upload** — Drag-and-drop your monthly CSV, OFX, QFX, or PDF statement files. The app auto-detects the source bank/card.
 2. **Transactions** — View all transactions sorted by date. Change categories with the inline dropdown.
 3. **Dashboard** — See monthly summaries, category breakdowns, bank balance tracking, and a 6-month trend chart.
-4. **Export** — Push any month's data to Google Sheets.
+4. **Export** — Download a local consolidated CSV from `GET /api/export/csv`, or push a month to Google Sheets.
 
 ## Supported Statement Formats
 
@@ -45,7 +45,7 @@ Navigate to **http://localhost:5173**
 | Apple Card            | CSV       | Filename: `Apple Card Transactions - *.csv` |
 | Capital One Savor     | CSV       | Column headers: `Card No.`, `Posted Date`   |
 | Citi                  | CSV       | Filename: `Citi-*.csv`                      |
-| 1st MidAmerica CU    | CSV / OFX | Filename or `.ofx`/`.qfx` extension        |
+| 1st MidAmerica CU    | CSV / OFX / PDF | Filename or `.ofx`/`.qfx`/`.pdf` extension |
 
 ## Google Sheets Export Setup
 

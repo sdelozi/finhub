@@ -2,6 +2,8 @@
 data/
 backend/credentials.json
 backend/token.json
+# Local statement examples may contain financial data.
+pdfParseExample/
 
 # Python cache
 __pycache__/
