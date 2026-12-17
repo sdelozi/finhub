@@ -38,14 +38,16 @@ Navigate to **http://localhost:5173**
 
 ## Supported Statement Formats
 
-| Institution           | Format    | Detection                                   |
-| --------------------- | --------- | ------------------------------------------- |
-| Chase Prime Visa      | CSV       | Filename: `Chase*_Activity_*.CSV`           |
-| Discover              | CSV       | Filename: `Discover-Statement-*.csv`        |
-| Apple Card            | CSV       | Filename: `Apple Card Transactions - *.csv` |
-| Capital One Savor     | CSV       | Column headers: `Card No.`, `Posted Date`   |
-| Citi                  | CSV       | Filename: `Citi-*.csv`                      |
-| 1st MidAmerica CU    | CSV / OFX / PDF | Filename or `.ofx`/`.qfx`/`.pdf` extension |
+| Institution       | Formats                      | Detection                                          |
+| ----------------- | ---------------------------- | -------------------------------------------------- |
+| 1st MidAmerica CU | PDF, OFX/QFX, CSV            | Content (PDF text, OFX extension, CSV headers)     |
+| Capital One Savor | PDF, CSV                     | Content (PDF text, CSV headers `Card No.`)         |
+| Apple Card        | PDF                          | Content                                            |
+| Discover          | PDF, CSV                     | Content (PDF text, CSV header `Trans. Date`)       |
+| Citi              | PDF                          | Content                                            |
+| Chase Prime Visa  | PDF                          | Content                                            |
+
+Files are never identified by file name. CSV parsers exist only where a real sample was verified (Discover); Capital One and 1st MidAmerica CSV are unverified.
 
 ## Google Sheets Export Setup
 

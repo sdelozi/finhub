@@ -5,7 +5,19 @@ from unittest.mock import patch, MagicMock
 from models import Account, Statement, Transaction
 
 
-def _make_chase_csv(rows_data=None):
+def _as_cap1(csv_text):
+    """Re-express Chase-style test rows as a Capital One CSV (a verified-format vehicle for API tests)."""
+    lines = csv_text.strip().split("\n")[1:]
+    out = ["Transaction Date,Posted Date,Card No.,Description,Category,Debit,Credit"]
+    for line in lines:
+        d, _, desc, cat, _, amt = line.split(",")
+        m, dd, y = d.split("/")
+        a = float(amt)
+        out.append(f"{y}-{m}-{dd},{y}-{m}-{dd},1234,{desc},{cat},{-a if a < 0 else ''},{a if a > 0 else ''}")
+    return "\n".join(out) + "\n"
+
+
+def _make_chase_style_rows(rows_data=None):
     if rows_data is None:
         rows_data = [
             ("03/15/2025", "STARBUCKS STORE 123", "Food & Drink", "Sale", "-5.75"),
@@ -18,6 +30,10 @@ def _make_chase_csv(rows_data=None):
     return "\n".join(lines)
 
 
+def _make_chase_csv(rows_data=None):
+    return _as_cap1(_make_chase_style_rows(rows_data))
+
+
 def _make_discover_csv():
     return (
         "Trans. Date,Post Date,Description,Amount,Category\n"
@@ -26,28 +42,10 @@ def _make_discover_csv():
     )
 
 
-def _make_apple_card_csv():
-    return (
-        "Transaction Date,Clearing Date,Description,Merchant,Category,Type,Amount (USD)\n"
-        "03/15/2025,03/16/2025,Purchase,Starbucks,Food,Purchase,5.00\n"
-        "03/16/2025,03/17/2025,Payment,,Payments,Payment,500.00\n"
-        "03/17/2025,03/18/2025,Refund,Store A,Shopping,Purchase,-10.00\n"
-    )
-
-
 def _make_capital_one_csv():
     return (
         "Transaction Date,Posted Date,Card No.,Description,Category,Debit,Credit\n"
         "2025-03-15,2025-03-16,1234,STORE A,Shopping,55.00,\n"
-    )
-
-
-def _make_citi_csv():
-    return (
-        "Account Summary\n"
-        "Total Balance: $1234.56\n"
-        "Status,Date,Description,Debit,Credit\n"
-        "Cleared,03/15/2025,STORE A,42.00,\n"
     )
 
 
@@ -70,17 +68,17 @@ def _upload_file(client, filename, content):
 class TestUploadHappyPath:
     def test_upload_chase_csv(self, client, db):
         csv = _make_chase_csv()
-        resp = _upload_file(client, "Chase1234_Activity.csv", csv)
+        resp = _upload_file(client, "statement.csv", csv)
         assert resp.status_code == 200
         data = resp.json()
         assert len(data) == 1
-        assert data[0]["account"] == "Chase Prime Visa"
+        assert data[0]["account"] == "Capital One Savor"
         assert data[0]["imported"] == 3
         assert data[0]["month"] == 3
         assert data[0]["year"] == 2025
 
         # Verify DB state
-        account = db.query(Account).filter(Account.name == "Chase Prime Visa").first()
+        account = db.query(Account).filter(Account.name == "Capital One Savor").first()
         assert account is not None
         assert account.account_type == "credit_card"
         assert db.query(Statement).filter(Statement.account_id == account.id).count() == 1
@@ -93,26 +91,11 @@ class TestUploadHappyPath:
         assert data[0]["account"] == "Discover"
         assert data[0]["imported"] == 2
 
-    def test_upload_apple_card_csv(self, client, db):
-        resp = _upload_file(client, "Apple Card Transactions.csv", _make_apple_card_csv())
-        assert resp.status_code == 200
-        data = resp.json()
-        assert data[0]["account"] == "Apple Card"
-        # Payment skipped, charge + refund imported
-        assert data[0]["imported"] == 2
-
     def test_upload_capital_one_csv(self, client, db):
         resp = _upload_file(client, "transactions.csv", _make_capital_one_csv())
         assert resp.status_code == 200
         data = resp.json()
         assert data[0]["account"] == "Capital One Savor"
-        assert data[0]["imported"] == 1
-
-    def test_upload_citi_csv_with_preamble(self, client, db):
-        resp = _upload_file(client, "Citi-Activity.csv", _make_citi_csv())
-        assert resp.status_code == 200
-        data = resp.json()
-        assert data[0]["account"] == "Citi"
         assert data[0]["imported"] == 1
 
     def test_upload_first_midamerica_with_balance(self, client, db):
@@ -130,7 +113,7 @@ class TestUploadHappyPath:
         resp = client.post(
             "/api/upload",
             files=[
-                ("files", ("Chase1234_Activity.csv", io.BytesIO(_make_chase_csv().encode()), "text/csv")),
+                ("files", ("statement.csv", io.BytesIO(_make_chase_csv().encode()), "text/csv")),
                 ("files", ("Discover-Statement.csv", io.BytesIO(_make_discover_csv().encode()), "text/csv")),
             ],
         )
@@ -138,13 +121,13 @@ class TestUploadHappyPath:
         data = resp.json()
         assert len(data) == 2
         accounts = {d["account"] for d in data}
-        assert "Chase Prime Visa" in accounts
+        assert "Capital One Savor" in accounts
         assert "Discover" in accounts
 
     def test_duplicate_upload_skips(self, client, db):
         csv = _make_chase_csv()
-        _upload_file(client, "Chase1234_Activity.csv", csv)
-        resp = _upload_file(client, "Chase1234_Activity.csv", csv)
+        _upload_file(client, "statement.csv", csv)
+        resp = _upload_file(client, "statement.csv", csv)
         assert resp.status_code == 200
         data = resp.json()
         assert data[0]["imported"] == 0
@@ -190,16 +173,16 @@ class TestUploadHappyPath:
 
     def test_account_reused(self, client, db):
         csv = _make_chase_csv()
-        _upload_file(client, "Chase1234_Activity.csv", csv)
-        accounts = db.query(Account).filter(Account.name == "Chase Prime Visa").count()
+        _upload_file(client, "statement.csv", csv)
+        accounts = db.query(Account).filter(Account.name == "Capital One Savor").count()
         assert accounts == 1
 
         # Upload new file (different rows to avoid dedup)
         csv2 = _make_chase_csv([
             ("04/15/2025", "NEW STORE", "Shopping", "Sale", "-10.00"),
         ])
-        _upload_file(client, "Chase1234_Activity_Apr.csv", csv2)
-        accounts = db.query(Account).filter(Account.name == "Chase Prime Visa").count()
+        _upload_file(client, "statement_Apr.csv", csv2)
+        accounts = db.query(Account).filter(Account.name == "Capital One Savor").count()
         assert accounts == 1
 
 
@@ -220,8 +203,8 @@ class TestUploadHappyPath:
 
 class TestUploadEdgeCases:
     def test_empty_csv_returns_400(self, client):
-        csv = "Transaction Date,Post Date,Description,Category,Type,Amount\n"
-        resp = _upload_file(client, "Chase1234_Activity.csv", csv)
+        csv = "Transaction Date,Posted Date,Card No.,Description,Category,Debit,Credit\n"
+        resp = _upload_file(client, "statement.csv", csv)
         assert resp.status_code == 400
         assert "No transactions" in resp.json()["detail"]
 

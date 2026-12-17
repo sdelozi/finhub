@@ -9,39 +9,27 @@ from typing import Any
 
 import chardet
 
-from parsers.chase import parse as parse_chase
 from parsers.discover import parse as parse_discover
-from parsers.apple_card import parse as parse_apple_card
 from parsers.capital_one import parse as parse_capital_one
 from parsers.apple_card_pdf import is_apple_card_pdf, parse as parse_apple_card_pdf
 from parsers.citi_pdf import is_citi_card_pdf, parse as parse_citi_pdf
 from parsers.chase_pdf import is_chase_card_pdf, parse as parse_chase_pdf
 from parsers.discover_pdf import is_discover_activity_pdf, parse as parse_discover_pdf
 from parsers.capital_one_pdf import is_capital_one_savor_pdf, parse as parse_capital_one_pdf
-from parsers.citi import parse as parse_citi
 from parsers.first_midamerica import parse as parse_first_midamerica
 
 ACCOUNT_MAP: dict[str, dict[str, Any]] = {
-    "Chase Prime Visa": {
-        "account_type": "credit_card",
-        "parser": parse_chase,
-    },
+    "Chase Prime Visa": {"account_type": "credit_card"},
     "Discover": {
         "account_type": "credit_card",
         "parser": parse_discover,
     },
-    "Apple Card": {
-        "account_type": "credit_card",
-        "parser": parse_apple_card,
-    },
+    "Apple Card": {"account_type": "credit_card"},
     "Capital One Savor": {
         "account_type": "credit_card",
         "parser": parse_capital_one,
     },
-    "Citi": {
-        "account_type": "credit_card",
-        "parser": parse_citi,
-    },
+    "Citi": {"account_type": "credit_card"},
     "1st MidAmerica CU": {
         "account_type": "bank_account",
         "parser": parse_first_midamerica,
@@ -56,42 +44,19 @@ def _decode_bytes(raw: bytes) -> str:
     return raw.decode(encoding, errors="replace")
 
 
-def _detect_account_by_filename(filename: str) -> str | None:
-    fname = filename.lower()
-    if re.search(r"chase.*activity", fname):
-        return "Chase Prime Visa"
-    if "discover" in fname:
-        return "Discover"
-    if "apple card" in fname or "apple_card" in fname:
-        return "Apple Card"
-    if "citi" in fname:
-        return "Citi"
-    if "1stmidamerica" in fname or "first_mid" in fname or "firstmid" in fname or "midamerica" in fname:
-        return "1st MidAmerica CU"
-    if fname.endswith(".pdf"):
-        return "1st MidAmerica CU"
-    # Capital One uses a generic "transactions.csv" — detect by columns later
-    return None
-
-
 def _detect_account_by_headers(text: str) -> str | None:
     """Inspect the first few lines of CSV text to match column headers."""
     first_2k = text[:2048].lower()
+    first_line = first_2k.splitlines()[0].strip() if first_2k.strip() else ""
     # Capital One: has "Card No." column
     if "card no." in first_2k and "posted date" in first_2k:
         return "Capital One Savor"
-    # Chase: "Transaction Date" + "Post Date" + "Type" + "Amount" (single Amount col)
-    if "transaction date" in first_2k and "post date" in first_2k and "type" in first_2k and "amount" in first_2k:
-        # Apple Card also has Transaction Date but includes "Merchant" and "Amount (USD)"
-        if "merchant" in first_2k and "amount (usd)" in first_2k:
-            return "Apple Card"
-        return "Chase Prime Visa"
     # Discover: "Trans. Date"
     if "trans. date" in first_2k:
         return "Discover"
-    # Citi: "Status" column header
-    if "status" in first_2k and "debit" in first_2k and "credit" in first_2k:
-        return "Citi"
+    # 1st MidAmerica CSV export: Date, Description, Amount, Balance
+    if first_line.replace(" ", "") == "date,description,amount,balance":
+        return "1st MidAmerica CU"
     return None
 
 
@@ -168,11 +133,9 @@ def detect_and_parse(filename: str, raw_bytes: bytes):
 
     account_name = _detect_account_by_headers(text)
     if account_name is None:
-        account_name = _detect_account_by_filename(filename)
-    if account_name is None:
         raise ValueError(
-            f"Could not auto-detect account for '{filename}'. "
-            "Please rename the file or check column headers."
+            f"Could not identify '{filename}' from its contents. Supported non-PDF files: "
+            "Discover and Capital One CSV, 1st MidAmerica OFX/QFX."
         )
 
     info = ACCOUNT_MAP[account_name]

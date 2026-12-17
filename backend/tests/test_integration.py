@@ -6,6 +6,18 @@ from freezegun import freeze_time
 from models import Account, Statement, Transaction, UserCategoryRule
 
 
+def _as_cap1(csv_text):
+    """Re-express Chase-style test rows as a Capital One CSV (a verified-format vehicle for API tests)."""
+    lines = csv_text.strip().split("\n")[1:]
+    out = ["Transaction Date,Posted Date,Card No.,Description,Category,Debit,Credit"]
+    for line in lines:
+        d, _, desc, cat, _, amt = line.split(",")
+        m, dd, y = d.split("/")
+        a = float(amt)
+        out.append(f"{y}-{m}-{dd},{y}-{m}-{dd},1234,{desc},{cat},{-a if a < 0 else ''},{a if a > 0 else ''}")
+    return "\n".join(out) + "\n"
+
+
 def _upload(client, filename, content):
     return client.post(
         "/api/upload",
@@ -13,7 +25,7 @@ def _upload(client, filename, content):
     )
 
 
-CHASE_CSV = (
+CHASE_CSV = _as_cap1(
     "Transaction Date,Post Date,Description,Category,Type,Amount\n"
     "03/01/2025,03/02/2025,STARBUCKS STORE 123,Food & Drink,Sale,-5.75\n"
     "03/05/2025,03/06/2025,WALMART SUPERCENTER,Shopping,Sale,-42.50\n"
@@ -98,7 +110,7 @@ class TestScenario2DuplicateDetection:
 class TestScenario3CategoryOverridePersists:
     def test_category_override(self, client, db):
         # Upload Chase CSV with McDonald's (not in our test CSV, so use a custom one)
-        csv = (
+        csv = _as_cap1(
             "Transaction Date,Post Date,Description,Category,Type,Amount\n"
             "03/15/2025,03/16/2025,MCDONALD'S,Food,Sale,-8.50\n"
         )
@@ -118,7 +130,7 @@ class TestScenario3CategoryOverridePersists:
         assert any(r["category"] == "Misc" and "mcdonald" in r["merchant_pattern"] for r in rules)
 
         # Upload another CSV with another McDonald's (different date to avoid dedup)
-        csv2 = (
+        csv2 = _as_cap1(
             "Transaction Date,Post Date,Description,Category,Type,Amount\n"
             "03/20/2025,03/21/2025,MCDONALD'S #2,Food,Sale,-9.00\n"
         )

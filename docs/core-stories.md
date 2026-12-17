@@ -270,6 +270,12 @@ prioritized institution, CSV or spreadsheet input, PDF layout, and any UI.
 - All 10 real PDFs parse with a neutral file name and chain balance to balance.
 - Fictional fixtures: `backend/tools/make_fictional_chase.py`; private `PRIVATE_fictional_chase-{1..4}.pdf` (with rewards table, no-payments cases).
 
+### FH-018: Remove unverified CSV parsers - Done
+
+- Removed the Chase, Citi and Apple Card CSV parsers (written without real samples; PDF parsers cover them) and the file-name detection fallback. Files are identified by content only.
+- 1st MidAmerica CSV is detected by its `Date,Description,Amount,Balance` header. Capital One CSV and 1st MidAmerica CSV remain unverified against real samples.
+- API/integration tests now use Capital One CSV as the vehicle. 378 tests pass.
+
 ### Queue
 
-- FH-018: Review remaining gaps (Chase/Citi/Apple CSV parsers written without samples; remove file-name CSV detection fallback).
+- Next story to be chosen.
