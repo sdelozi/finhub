@@ -235,12 +235,15 @@ prioritized institution, CSV or spreadsheet input, PDF layout, and any UI.
   the billing cycle), and reconciles section totals and the Account Summary
   exactly (previous - payments - other credits + purchases + cash advances +
   fees + interest = new balance). Starting/ending balances are previous/new.
-- All 11 real statements reconcile locally. Findings: the Jun and Jul files are
-  byte-identical (same Jun 20 - Jul 20 cycle), and the Apr 20 - May 20 cycle is
-  missing.
+- All 11 real statements (Dec 21 - Nov 19) reconcile locally and chain: each
+  ending balance equals the next starting balance.
+
+### FH-013: Capital One fictional fixtures — Done
+
+- `backend/tools/make_fictional_capital_one.py SRC DEST [--seed N]` rewrites descriptions, amounts, totals, balances, name, address and card digits while keeping layout and graphics; it re-parses the copy, checks reconciliation and leaks, and writes `DEST.expected.csv`.
+- Generated (git-ignored, private) `PRIVATE_fictional_cap1-{1,5,9,11}.pdf`: Dec/Jan boundary with interest, Apr-May, Aug-Sep, and the statement with a fee (8 pages).
 
 ### Queue
 
-- FH-013: Capital One fictional fixtures (including the statement with a fee).
 - FH-014 to FH-017: Apple Card, Discover (PDF and CSV), Citi, Chase parsers
   with exact reconciliation, content-based detection, and fixtures each.
