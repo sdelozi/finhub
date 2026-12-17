@@ -219,5 +219,9 @@ data and keep the private original-layout PDF out of Git.
 - `test_private_fictional_statements.py` checks them and skips when absent.
 - These copies are private and not sanitized (images and disclosures are
   retained): never commit or share them.
+- Capital One Savor check: the real CSV's 35 rows and net total match the
+  database exactly (no duplicates, blanks or excluded rows) and export through
+  `/api/export/csv` with the same columns.
+
 After this workflow is reliable, create separate small stories for each
 prioritized institution, CSV or spreadsheet input, PDF layout, and any UI.
