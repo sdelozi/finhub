@@ -97,6 +97,8 @@ async def upload_statements(
         dominant_ym = max(month_counts, key=month_counts.get)  # type: ignore[arg-type]
         stmt_year, stmt_month = dominant_ym
 
+        # autoflush is off: make rows from earlier files in this request visible to the dedupe query
+        db.flush()
         existing = set()
         existing_txns = (
             db.query(Transaction.date, Transaction.raw_description, Transaction.amount)

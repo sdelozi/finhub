@@ -124,6 +124,19 @@ class TestUploadHappyPath:
         assert "Capital One Savor" in accounts
         assert "Discover" in accounts
 
+    def test_same_data_in_two_files_in_one_request_not_double_counted(self, client, db):
+        csv = _make_discover_csv().encode("utf-8")
+        resp = client.post(
+            "/api/upload",
+            files=[
+                ("files", ("a.csv", io.BytesIO(csv), "text/csv")),
+                ("files", ("b.csv", io.BytesIO(csv), "text/csv")),
+            ],
+        )
+        assert resp.status_code == 200
+        assert [r["imported"] for r in resp.json()] == [2, 0]
+        assert db.query(Transaction).count() == 2
+
     def test_duplicate_upload_skips(self, client, db):
         csv = _make_chase_csv()
         _upload_file(client, "statement.csv", csv)
