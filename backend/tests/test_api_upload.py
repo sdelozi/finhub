@@ -1,6 +1,7 @@
 """Tests for POST /api/upload endpoint."""
 import io
 import pytest
+from unittest.mock import patch, MagicMock
 from models import Account, Statement, Transaction
 
 
@@ -153,6 +154,40 @@ class TestUploadHappyPath:
         count = db.query(Transaction).count()
         assert count == 3
 
+    def test_legitimate_identical_rows_in_one_statement_are_both_preserved(self, client, db):
+        csv = _make_chase_csv([
+            ("03/15/2025", "REPEATED STORE", "Shopping", "Sale", "-10.00"),
+            ("03/15/2025", "REPEATED STORE", "Shopping", "Sale", "-10.00"),
+        ])
+        resp = _upload_file(client, "Repeated.csv", csv)
+        assert resp.status_code == 200
+        assert resp.json()[0]["imported"] == 2
+        assert db.query(Transaction).count() == 2
+
+    def test_exact_reimport_does_not_add_a_statement_or_rows(self, client, db):
+        csv = _make_chase_csv()
+        first = _upload_file(client, "Exact-Import.csv", csv)
+        assert first.status_code == 200
+
+        statement_count = db.query(Statement).count()
+        second = _upload_file(client, "Exact-Import.csv", csv)
+        assert second.status_code == 200
+        assert second.json()[0]["imported"] == 0
+        assert db.query(Statement).count() == statement_count
+
+    def test_overlap_with_different_filename_skips_duplicate_without_statement(self, client, db):
+        csv = _make_chase_csv()
+        first = _upload_file(client, "Month-Part-One.csv", csv)
+        assert first.status_code == 200
+
+        statement_count = db.query(Statement).count()
+        transaction_count = db.query(Transaction).count()
+        second = _upload_file(client, "Month-Part-Two.csv", csv)
+        assert second.status_code == 200
+        assert second.json()[0]["imported"] == 0
+        assert db.query(Statement).count() == statement_count
+        assert db.query(Transaction).count() == transaction_count
+
     def test_account_reused(self, client, db):
         csv = _make_chase_csv()
         _upload_file(client, "Chase1234_Activity.csv", csv)
@@ -166,6 +201,21 @@ class TestUploadHappyPath:
         _upload_file(client, "Chase1234_Activity_Apr.csv", csv2)
         accounts = db.query(Account).filter(Account.name == "Chase Prime Visa").count()
         assert accounts == 1
+
+
+    def test_multi_file_upload_rolls_back_when_later_file_fails(self, client, db):
+        good = _make_chase_csv()
+        response = client.post(
+            "/api/upload",
+            files=[
+                ("files", ("Chase-Valid.csv", io.BytesIO(good.encode()), "text/csv")),
+                ("files", ("unsupported.txt", io.BytesIO(b"not a supported statement"), "text/plain")),
+            ],
+        )
+        assert response.status_code == 400
+        assert db.query(Account).count() == 0
+        assert db.query(Statement).count() == 0
+        assert db.query(Transaction).count() == 0
 
 
 class TestUploadEdgeCases:
@@ -197,3 +247,65 @@ class TestUploadEdgeCases:
 
         grocery_txn = [t for t in txns if "GROCERY" in t.raw_description][0]
         assert grocery_txn.is_excluded is False
+
+
+def _make_first_midamerica_pdf_text():
+    return (
+        "Statement For: 03/01/2025 - 03/31/2025\n"
+        "Beginning Balance $5.00-\n"
+        "Ending Balance $5.00-\n"
+        "Interest Checking Beginning Balance $3,000.00-\n"
+        "1 Total Deposits for $1,500.00-\n"
+        "2 Total Withdrawals for $115.00-\n"
+        "Ending Balance $4,385.00-\n"
+        "Interest Checking Transaction Detail\n"
+        "Date Transaction Description Amount- Balance-\n"
+        "03/10 Deposit ACH Payroll $1,500.00- $4,500.00-\n"
+        "03/15 Withdrawal ACH Electric Bill 75.00- 4,425.00-\n"
+        "03/20 Withdrawal ACH Internet Bill 40.00- 4,385.00-\n"
+    )
+
+
+def _make_upload_pdf_mock(page_texts):
+    mock_pdf = MagicMock()
+    mock_pages = []
+    for text in page_texts:
+        page = MagicMock()
+        page.extract_text.return_value = text
+        mock_pages.append(page)
+    mock_pdf.pages = mock_pages
+    mock_pdf.__enter__ = lambda s: s
+    mock_pdf.__exit__ = MagicMock(return_value=False)
+    return mock_pdf
+
+
+class TestUploadFirstMidamericaPdf:
+
+    def test_upload_pdf_returns_correct_account_and_counts(self, client, db):
+        text = _make_first_midamerica_pdf_text()
+        with patch("pdfplumber.open", return_value=_make_upload_pdf_mock([text])):
+            resp = client.post(
+                "/api/upload",
+                files=[("files", ("statement.pdf", b"fake pdf bytes", "application/pdf"))],
+            )
+
+        assert resp.status_code == 200
+        data = resp.json()
+        assert len(data) == 1
+        assert data[0]["account"] == "1st MidAmerica CU"
+        assert data[0]["imported"] == 3
+        assert data[0]["month"] == 3
+        assert data[0]["year"] == 2025
+
+    def test_upload_pdf_persists_balances_to_statement(self, client, db):
+        text = _make_first_midamerica_pdf_text()
+        with patch("pdfplumber.open", return_value=_make_upload_pdf_mock([text])):
+            client.post(
+                "/api/upload",
+                files=[("files", ("statement.pdf", b"fake pdf bytes", "application/pdf"))],
+            )
+
+        stmt = db.query(Statement).filter(Statement.month == 3, Statement.year == 2025).first()
+        assert stmt is not None
+        assert stmt.starting_balance == 3000.00
+        assert stmt.ending_balance == 4385.00

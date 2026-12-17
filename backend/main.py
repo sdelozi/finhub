@@ -5,11 +5,14 @@ All API routes are defined here.
 from __future__ import annotations
 
 import calendar
+import csv
+import io
 from datetime import datetime, date
 from typing import Optional
 
 from fastapi import Depends, FastAPI, File, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
 from sqlalchemy import extract, func
 from sqlalchemy.orm import Session
 
@@ -65,6 +68,7 @@ async def upload_statements(
         try:
             account_name, parsed_rows, start_bal, end_bal = detect_and_parse(filename, raw_bytes)
         except Exception as e:
+            db.rollback()
             raise HTTPException(status_code=400, detail=f"Failed to parse '{filename}': {e}")
 
         # Ensure account exists
@@ -82,6 +86,7 @@ async def upload_statements(
         parsed_rows = categorize_batch(parsed_rows, account.account_type, db=db)
 
         if not parsed_rows:
+            db.rollback()
             raise HTTPException(status_code=400, detail=f"No transactions found in '{filename}'.")
 
         # Determine month/year from the majority of transaction dates
@@ -92,6 +97,54 @@ async def upload_statements(
             month_counts[key] = month_counts.get(key, 0) + 1
         dominant_ym = max(month_counts, key=month_counts.get)  # type: ignore[arg-type]
         stmt_year, stmt_month = dominant_ym
+
+        existing = set()
+        existing_txns = (
+            db.query(Transaction.date, Transaction.raw_description, Transaction.amount)
+            .filter(Transaction.account_id == account.id)
+            .all()
+        )
+        for t in existing_txns:
+            existing.add((t.date, t.raw_description, round(t.amount, 2)))
+
+        exact_statement = (
+            db.query(Statement)
+            .filter(
+                Statement.account_id == account.id,
+                Statement.month == stmt_month,
+                Statement.year == stmt_year,
+                Statement.filename == filename,
+            )
+            .first()
+        )
+        if exact_statement:
+            results.append(UploadResult(
+                imported=0,
+                skipped_duplicates=len(parsed_rows),
+                account=account_name,
+                month=stmt_month,
+                year=stmt_year,
+            ))
+            continue
+
+        new_keys = {
+            (row["date"], row["raw_description"], round(row["amount"], 2))
+            for row in parsed_rows
+        }
+        if existing.issuperset(new_keys):
+            skipped = sum(
+                1
+                for row in parsed_rows
+                if (row["date"], row["raw_description"], round(row["amount"], 2)) in existing
+            )
+            results.append(UploadResult(
+                imported=0,
+                skipped_duplicates=skipped,
+                account=account_name,
+                month=stmt_month,
+                year=stmt_year,
+            ))
+            continue
 
         # Create statement record
         statement = Statement(
@@ -106,16 +159,7 @@ async def upload_statements(
         db.add(statement)
         db.flush()
 
-        # Deduplicate against existing transactions for this account
-        existing = set()
-        existing_txns = (
-            db.query(Transaction.date, Transaction.raw_description, Transaction.amount)
-            .filter(Transaction.account_id == account.id)
-            .all()
-        )
-        for t in existing_txns:
-            existing.add((t.date, t.raw_description, round(t.amount, 2)))
-
+        # Deduplicate against existing transactions for this account.
         imported = 0
         skipped = 0
         for row in parsed_rows:
@@ -139,11 +183,9 @@ async def upload_statements(
                 created_at=datetime.utcnow(),
             )
             db.add(txn)
-            existing.add(key)
             imported += 1
 
         account.last_imported = datetime.utcnow()
-        db.commit()
 
         results.append(UploadResult(
             imported=imported,
@@ -153,6 +195,7 @@ async def upload_statements(
             year=stmt_year,
         ))
 
+    db.commit()
     return results
 
 
@@ -424,6 +467,66 @@ def update_statement_balances(
     db.commit()
     db.refresh(stmt)
     return stmt
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# LOCAL CSV EXPORT
+# ═══════════════════════════════════════════════════════════════════════════════
+
+@app.get("/api/export/csv")
+def export_csv(
+    month: Optional[int] = Query(None),
+    year: Optional[int] = Query(None),
+    account_id: Optional[int] = Query(None),
+    db: Session = Depends(get_db),
+):
+    query = db.query(Transaction).join(Account).join(Statement)
+    if month is not None:
+        query = query.filter(extract("month", Transaction.date) == month)
+    if year is not None:
+        query = query.filter(extract("year", Transaction.date) == year)
+    if account_id is not None:
+        query = query.filter(Transaction.account_id == account_id)
+
+    transactions = (
+        query.order_by(Transaction.date.asc(), Statement.id.asc(), Transaction.id.asc()).all()
+    )
+
+    output = io.StringIO(newline="")
+    writer = csv.writer(output, lineterminator="\r\n")
+    writer.writerow([
+        "transaction_id",
+        "date",
+        "account",
+        "source_statement",
+        "description",
+        "signed_amount",
+        "transaction_type",
+        "category",
+        "notes",
+        "is_excluded",
+    ])
+    for transaction in transactions:
+        writer.writerow([
+            transaction.id,
+            transaction.date.isoformat(),
+            transaction.account.name,
+            transaction.statement.filename,
+            transaction.raw_description,
+            f"{transaction.amount:.2f}",
+            transaction.transaction_type,
+            transaction.category,
+            transaction.notes or "",
+            "true" if transaction.is_excluded else "false",
+        ])
+
+    output.seek(0)
+    headers = {"Content-Disposition": 'attachment; filename="finhub-transactions.csv"'}
+    return StreamingResponse(
+        iter([output.getvalue().encode("utf-8")]),
+        media_type="text/csv; charset=utf-8",
+        headers=headers,
+    )
 
 
 # ═══════════════════════════════════════════════════════════════════════════════

@@ -3,23 +3,38 @@ from __future__ import annotations
 
 import sys
 import os
+from importlib import import_module
 from datetime import date, datetime
 
 import pytest
 from sqlalchemy import create_engine, event
 from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.pool import StaticPool
 
 # Ensure backend is on sys.path
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
+import database
 from database import Base, get_db
 from models import Account, Statement, Transaction
+
+database.engine = create_engine(
+    "sqlite:///:memory:",
+    connect_args={"check_same_thread": False},
+    poolclass=StaticPool,
+)
+database.SessionLocal = sessionmaker(
+    autocommit=False, autoflush=False, bind=database.engine
+)
 
 
 @pytest.fixture(scope="session")
 def db_engine():
-    engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False})
+    engine = database.engine
     Base.metadata.create_all(bind=engine)
+    # Application import creates tables; do it before any test transaction.
+    import_module("main")
+
     yield engine
     Base.metadata.drop_all(bind=engine)
 
@@ -28,6 +43,9 @@ def db_engine():
 def db(db_engine):
     connection = db_engine.connect()
     transaction = connection.begin()
+    # SQLite's legacy transaction mode does not start a transaction for a
+    # SAVEPOINT; explicitly begin one so releasing it cannot commit test data.
+    connection.exec_driver_sql("BEGIN")
     session = Session(bind=connection)
 
     # Begin nested so session.commit() inside application code
