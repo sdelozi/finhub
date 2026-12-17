@@ -276,6 +276,12 @@ prioritized institution, CSV or spreadsheet input, PDF layout, and any UI.
 - 1st MidAmerica CSV is detected by its `Date,Description,Amount,Balance` header. Capital One CSV and 1st MidAmerica CSV remain unverified against real samples.
 - API/integration tests now use Capital One CSV as the vehicle. 378 tests pass.
 
+### FH-019: Bulk real-statement upload check - Done
+
+- Uploaded all 56 real PDF/CSV statements through `/api/upload` in batches of 10 into a throwaway in-memory DB (nothing written to `data/`). Every file parsed: Apple Card 11 statements/138 rows, Capital One Savor 11/398, Chase 10/64, Citi 9/115, Discover 7/66, 1st MidAmerica 1/18.
+- Discover PDFs plus CSVs for the same periods added no extra rows (no double count). A second full pass imported 0 rows.
+- Uploads are all-or-nothing per request: one unrecognised file (a previously exported spreadsheet) rejected its whole batch with a clear error.
+
 ### Queue
 
 - Next story to be chosen.
