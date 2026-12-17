@@ -247,9 +247,8 @@ prioritized institution, CSV or spreadsheet input, PDF layout, and any UI.
 
 - `parsers/apple_card_pdf.py` parses payments and transactions (full dates), the Daily Cash Adjustment clawback on returns (counted as a charge), and interest, and reconciles exactly: previous total balance + payments + charges/credits/returns + interest = total balance.
 - Detected from content ("Apple Card Customer" + Goldman Sachs). All 11 real statements reconcile and chain.
-- Fictional fixtures: FH-014b (below, queued).
+- Fictional fixtures: `backend/tools/make_fictional_apple_card.py` (same approach as Capital One; also fails if a real amount of $10+ survives). Generated private `PRIVATE_fictional_apple-{1,6,9,11}.pdf` (6 includes a return with Daily Cash Adjustment). No real statement has interest, so that path is covered only by synthetic tests.
 
 ### Queue
 
-- FH-014b: Apple Card fictional fixtures (generator + private tests).
 - FH-015 to FH-017: Discover (PDF and CSV), Citi, Chase parsers with exact reconciliation, content-based detection, and fixtures each.
