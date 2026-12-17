@@ -13,6 +13,7 @@ from parsers.chase import parse as parse_chase
 from parsers.discover import parse as parse_discover
 from parsers.apple_card import parse as parse_apple_card
 from parsers.capital_one import parse as parse_capital_one
+from parsers.capital_one_pdf import is_capital_one_savor_pdf, parse as parse_capital_one_pdf
 from parsers.citi import parse as parse_citi
 from parsers.first_midamerica import parse as parse_first_midamerica
 
@@ -90,6 +91,39 @@ def _detect_account_by_headers(text: str) -> str | None:
     return None
 
 
+def _pdf_text(raw_bytes: bytes, max_pages: int = 2) -> str:
+    import pdfplumber
+
+    try:
+        with pdfplumber.open(io.BytesIO(raw_bytes)) as pdf:
+            return "\n".join((p.extract_text() or "") for p in pdf.pages[:max_pages])
+    except Exception as exc:
+        raise ValueError(f"Could not read PDF: {exc}") from exc
+
+
+def _parse_midamerica_pdf(raw_bytes: bytes):
+    return parse_first_midamerica(raw_bytes, is_pdf=True)
+
+
+_PDF_PARSERS = {
+    "1st MidAmerica CU": _parse_midamerica_pdf,
+    "Capital One Savor": parse_capital_one_pdf,
+}
+
+
+def _detect_pdf_account(raw_bytes: bytes) -> str:
+    """Identify the PDF's institution from its content, never its file name."""
+    text = _pdf_text(raw_bytes)
+    if is_capital_one_savor_pdf(text):
+        return "Capital One Savor"
+    if "Interest Checking" in text or re.search(r"Statement For:", text):
+        return "1st MidAmerica CU"
+    raise ValueError(
+        "Unrecognized or unsupported PDF statement. Supported PDFs: "
+        "1st MidAmerica checking, Capital One Savor."
+    )
+
+
 def detect_and_parse(filename: str, raw_bytes: bytes):
     """
     Detect the account source and parse the file.
@@ -101,9 +135,8 @@ def detect_and_parse(filename: str, raw_bytes: bytes):
     is_pdf = filename.lower().endswith(".pdf")
 
     if is_pdf:
-        account_name = "1st MidAmerica CU"
-        info = ACCOUNT_MAP[account_name]
-        rows, start_bal, end_bal = info["parser"](raw_bytes, is_pdf=True)
+        account_name = _detect_pdf_account(raw_bytes)
+        rows, start_bal, end_bal = _PDF_PARSERS[account_name](raw_bytes)
         return account_name, rows, start_bal, end_bal
 
     is_ofx = filename.lower().endswith((".ofx", ".qfx"))

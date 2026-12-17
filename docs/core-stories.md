@@ -225,3 +225,22 @@ data and keep the private original-layout PDF out of Git.
 
 After this workflow is reliable, create separate small stories for each
 prioritized institution, CSV or spreadsheet input, PDF layout, and any UI.
+
+### FH-012: Content-based PDF detection and Capital One Savor PDF parser — Done
+
+- PDFs are identified from their text, never their file name; unknown PDFs
+  fail with a clear error instead of being treated as 1st MidAmerica.
+- `parsers/capital_one_pdf.py` parses payments/credits, transactions, fees and
+  interest, resolves years across the Dec/Jan boundary (post date must fall in
+  the billing cycle), and reconciles section totals and the Account Summary
+  exactly (previous - payments - other credits + purchases + cash advances +
+  fees + interest = new balance). Starting/ending balances are previous/new.
+- All 11 real statements reconcile locally. Findings: the Jun and Jul files are
+  byte-identical (same Jun 20 - Jul 20 cycle), and the Apr 20 - May 20 cycle is
+  missing.
+
+### Queue
+
+- FH-013: Capital One fictional fixtures (including the statement with a fee).
+- FH-014 to FH-017: Apple Card, Discover (PDF and CSV), Citi, Chase parsers
+  with exact reconciliation, content-based detection, and fixtures each.
