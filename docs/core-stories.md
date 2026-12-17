@@ -263,6 +263,13 @@ prioritized institution, CSV or spreadsheet input, PDF layout, and any UI.
 - All 9 real PDFs parse with a neutral file name and chain balance to balance.
 - Fictional fixtures: `backend/tools/make_fictional_citi.py`; private `PRIVATE_fictional_citi-{1..4}.pdf`.
 
+### FH-017: Chase PDF parser - Done
+
+- `parsers/chase_pdf.py` parses Chase card statements (Amazon Prime Visa layout). Detected from content ("chase.com" + "Opening/Closing Date"), never the file name; account name "Chase Prime Visa" matches the CSV parser.
+- Strict: previous - payments/credits + purchases + fees + interest must equal the new balance, the credit and purchase sections must match the summary, and every date must fall inside the statement period. Cash advances and balance transfers are rejected (no sample). The rewards "PURCHASES AND REDEMPTIONS" table is points redemptions, not transactions, and is ignored. Interest is a synthetic row (synthetic tests only; no real statement has interest).
+- All 10 real PDFs parse with a neutral file name and chain balance to balance.
+- Fictional fixtures: `backend/tools/make_fictional_chase.py`; private `PRIVATE_fictional_chase-{1..4}.pdf` (with rewards table, no-payments cases).
+
 ### Queue
 
-- FH-017: Chase parser with exact reconciliation, content-based detection, and fixtures.
+- FH-018: Review remaining gaps (Chase/Citi/Apple CSV parsers written without samples; remove file-name CSV detection fallback).

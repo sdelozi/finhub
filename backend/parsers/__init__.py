@@ -15,6 +15,7 @@ from parsers.apple_card import parse as parse_apple_card
 from parsers.capital_one import parse as parse_capital_one
 from parsers.apple_card_pdf import is_apple_card_pdf, parse as parse_apple_card_pdf
 from parsers.citi_pdf import is_citi_card_pdf, parse as parse_citi_pdf
+from parsers.chase_pdf import is_chase_card_pdf, parse as parse_chase_pdf
 from parsers.discover_pdf import is_discover_activity_pdf, parse as parse_discover_pdf
 from parsers.capital_one_pdf import is_capital_one_savor_pdf, parse as parse_capital_one_pdf
 from parsers.citi import parse as parse_citi
@@ -114,6 +115,7 @@ _PDF_PARSERS = {
     "Apple Card": parse_apple_card_pdf,
     "Discover": parse_discover_pdf,
     "Citi": parse_citi_pdf,
+    "Chase Prime Visa": parse_chase_pdf,
 }
 
 
@@ -128,11 +130,13 @@ def _detect_pdf_account(raw_bytes: bytes) -> str:
         return "Discover"
     if is_citi_card_pdf(text):
         return "Citi"
+    if is_chase_card_pdf(text):
+        return "Chase Prime Visa"
     if "Interest Checking" in text or re.search(r"Statement For:", text):
         return "1st MidAmerica CU"
     raise ValueError(
         "Unrecognized or unsupported PDF statement. Supported PDFs: "
-        "1st MidAmerica checking, Capital One Savor, Apple Card, Discover, Citi."
+        "1st MidAmerica checking, Capital One Savor, Apple Card, Discover, Citi, Chase."
     )
 
 
