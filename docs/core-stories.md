@@ -253,7 +253,7 @@ prioritized institution, CSV or spreadsheet input, PDF layout, and any UI.
 
 - `parsers/discover_pdf.py` parses Account Activity PDFs. These carry no balances, so validation is structural: activity period required, every dated line must parse, every row inside the period, at least one row.
 - Detected from content ("Activity Period:" + Post Date + Description). CSV detection now checks headers first and falls back to file name.
-- All 7 real PDFs and 7 CSVs parse with neutral file names, and each PDF/CSV pair yields identical rows. Importing both for one period relies on duplicate skipping (not verified).
+- All 7 real PDFs and 7 CSVs parse with neutral file names, and each PDF/CSV pair yields identical rows. Importing both for one period is safe: uploading each real pair in either file type order through the API imported the rows once and skipped all on the second file (checked locally on all 7 pairs). Existing overlap test covers different file names.
 - Fictional fixtures: `backend/tools/make_fictional_discover.py`; private `PRIVATE_fictional_disc-{1,2,5}.pdf`.
 
 ### Queue
