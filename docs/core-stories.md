@@ -226,7 +226,7 @@ data and keep the private original-layout PDF out of Git.
 After this workflow is reliable, create separate small stories for each
 prioritized institution, CSV or spreadsheet input, PDF layout, and any UI.
 
-### FH-012: Content-based PDF detection and Capital One Savor PDF parser — Done
+### FH-012: Content-based PDF detection and Capital One Savor PDF parser ï¿½ Done
 
 - PDFs are identified from their text, never their file name; unknown PDFs
   fail with a clear error instead of being treated as 1st MidAmerica.
@@ -238,12 +238,18 @@ prioritized institution, CSV or spreadsheet input, PDF layout, and any UI.
 - All 11 real statements (Dec 21 - Nov 19) reconcile locally and chain: each
   ending balance equals the next starting balance.
 
-### FH-013: Capital One fictional fixtures — Done
+### FH-013: Capital One fictional fixtures ï¿½ Done
 
 - `backend/tools/make_fictional_capital_one.py SRC DEST [--seed N]` rewrites descriptions, amounts, totals, balances, name, address and card digits while keeping layout and graphics; it re-parses the copy, checks reconciliation and leaks, and writes `DEST.expected.csv`.
 - Generated (git-ignored, private) `PRIVATE_fictional_cap1-{1,5,9,11}.pdf`: Dec/Jan boundary with interest, Apr-May, Aug-Sep, and the statement with a fee (8 pages).
 
+### FH-014: Apple Card PDF parser - Done
+
+- `parsers/apple_card_pdf.py` parses payments and transactions (full dates), the Daily Cash Adjustment clawback on returns (counted as a charge), and interest, and reconciles exactly: previous total balance + payments + charges/credits/returns + interest = total balance.
+- Detected from content ("Apple Card Customer" + Goldman Sachs). All 11 real statements reconcile and chain.
+- Fictional fixtures: FH-014b (below, queued).
+
 ### Queue
 
-- FH-014 to FH-017: Apple Card, Discover (PDF and CSV), Citi, Chase parsers
-  with exact reconciliation, content-based detection, and fixtures each.
+- FH-014b: Apple Card fictional fixtures (generator + private tests).
+- FH-015 to FH-017: Discover (PDF and CSV), Citi, Chase parsers with exact reconciliation, content-based detection, and fixtures each.
