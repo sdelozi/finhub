@@ -117,14 +117,8 @@ class UserCategoryRuleOut(BaseModel):
         from_attributes = True
 
 
-# ── Google Sheets Export ──────────────────────────────────────────────────────
+# ── CSV Export ────────────────────────────────────────────────────────────────
 
-class ExportRequest(BaseModel):
+class ExportCsvRequest(BaseModel):
     month: int
     year: int
-    spreadsheet_id: str | None = None
-
-
-class ExportResult(BaseModel):
-    spreadsheet_url: str
-    sheet_name: str
