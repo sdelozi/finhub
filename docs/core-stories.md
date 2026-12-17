@@ -249,6 +249,13 @@ prioritized institution, CSV or spreadsheet input, PDF layout, and any UI.
 - Detected from content ("Apple Card Customer" + Goldman Sachs). All 11 real statements reconcile and chain.
 - Fictional fixtures: `backend/tools/make_fictional_apple_card.py` (same approach as Capital One; also fails if a real amount of $10+ survives). Generated private `PRIVATE_fictional_apple-{1,6,9,11}.pdf` (6 includes a return with Daily Cash Adjustment). No real statement has interest, so that path is covered only by synthetic tests.
 
+### FH-015: Discover PDF parser and header-first CSV detection - Done
+
+- `parsers/discover_pdf.py` parses Account Activity PDFs. These carry no balances, so validation is structural: activity period required, every dated line must parse, every row inside the period, at least one row.
+- Detected from content ("Activity Period:" + Post Date + Description). CSV detection now checks headers first and falls back to file name.
+- All 7 real PDFs and 7 CSVs parse with neutral file names, and each PDF/CSV pair yields identical rows. Importing both for one period relies on duplicate skipping (not verified).
+- Fictional fixtures: `backend/tools/make_fictional_discover.py`; private `PRIVATE_fictional_disc-{1,2,5}.pdf`.
+
 ### Queue
 
-- FH-015 to FH-017: Discover (PDF and CSV), Citi, Chase parsers with exact reconciliation, content-based detection, and fixtures each.
+- FH-016 and FH-017: Citi, Chase parsers with exact reconciliation, content-based detection, and fixtures each.

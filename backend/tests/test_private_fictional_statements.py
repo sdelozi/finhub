@@ -12,7 +12,7 @@ import pytest
 from parsers import detect_and_parse
 
 FOLDER = Path(__file__).resolve().parents[2] / "pdfParseExample"
-PDFS = sorted(FOLDER.glob("PRIVATE_fictional_1ma-*.pdf")) + sorted(FOLDER.glob("PRIVATE_fictional_cap1-*.pdf")) + sorted(FOLDER.glob("PRIVATE_fictional_apple-*.pdf"))
+PDFS = sorted(FOLDER.glob("PRIVATE_fictional_1ma-*.pdf")) + sorted(FOLDER.glob("PRIVATE_fictional_cap1-*.pdf")) + sorted(FOLDER.glob("PRIVATE_fictional_apple-*.pdf")) + sorted(FOLDER.glob("PRIVATE_fictional_disc-*.pdf"))
 
 
 def squash(text):

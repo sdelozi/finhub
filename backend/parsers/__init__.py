@@ -14,6 +14,7 @@ from parsers.discover import parse as parse_discover
 from parsers.apple_card import parse as parse_apple_card
 from parsers.capital_one import parse as parse_capital_one
 from parsers.apple_card_pdf import is_apple_card_pdf, parse as parse_apple_card_pdf
+from parsers.discover_pdf import is_discover_activity_pdf, parse as parse_discover_pdf
 from parsers.capital_one_pdf import is_capital_one_savor_pdf, parse as parse_capital_one_pdf
 from parsers.citi import parse as parse_citi
 from parsers.first_midamerica import parse as parse_first_midamerica
@@ -110,6 +111,7 @@ _PDF_PARSERS = {
     "1st MidAmerica CU": _parse_midamerica_pdf,
     "Capital One Savor": parse_capital_one_pdf,
     "Apple Card": parse_apple_card_pdf,
+    "Discover": parse_discover_pdf,
 }
 
 
@@ -120,11 +122,13 @@ def _detect_pdf_account(raw_bytes: bytes) -> str:
         return "Capital One Savor"
     if is_apple_card_pdf(text):
         return "Apple Card"
+    if is_discover_activity_pdf(text):
+        return "Discover"
     if "Interest Checking" in text or re.search(r"Statement For:", text):
         return "1st MidAmerica CU"
     raise ValueError(
         "Unrecognized or unsupported PDF statement. Supported PDFs: "
-        "1st MidAmerica checking, Capital One Savor, Apple Card."
+        "1st MidAmerica checking, Capital One Savor, Apple Card, Discover."
     )
 
 
@@ -154,9 +158,9 @@ def detect_and_parse(filename: str, raw_bytes: bytes):
 
     text = _decode_bytes(raw_bytes)
 
-    account_name = _detect_account_by_filename(filename)
+    account_name = _detect_account_by_headers(text)
     if account_name is None:
-        account_name = _detect_account_by_headers(text)
+        account_name = _detect_account_by_filename(filename)
     if account_name is None:
         raise ValueError(
             f"Could not auto-detect account for '{filename}'. "
