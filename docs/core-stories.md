@@ -256,6 +256,13 @@ prioritized institution, CSV or spreadsheet input, PDF layout, and any UI.
 - All 7 real PDFs and 7 CSVs parse with neutral file names, and each PDF/CSV pair yields identical rows. Importing both for one period is safe: uploading each real pair PDF first then CSV through the API imported the rows once and skipped all on the second file (checked locally on all 7 pairs). Existing overlap test covers different file names.
 - Fictional fixtures: `backend/tools/make_fictional_discover.py`; private `PRIVATE_fictional_disc-{1,2,5}.pdf`.
 
+### FH-016: Citi PDF parser - Done
+
+- `parsers/citi_pdf.py` parses Citi card statements. Detected from content ("www.citi(cards).com" + "Billing Period:"), never the file name.
+- Strict: summary (previous, payments, credits, purchases, cash, fees, interest, new) must reconcile to the listed rows and section totals; every post date must fall inside the billing period. Interest, shown only as a total, becomes a synthetic "Interest Charged" row (covered by synthetic tests only; no real statement has interest).
+- All 9 real PDFs parse with a neutral file name and chain balance to balance.
+- Fictional fixtures: `backend/tools/make_fictional_citi.py`; private `PRIVATE_fictional_citi-{1..4}.pdf`.
+
 ### Queue
 
-- FH-016 and FH-017: Citi, Chase parsers with exact reconciliation, content-based detection, and fixtures each.
+- FH-017: Chase parser with exact reconciliation, content-based detection, and fixtures.
