@@ -21,6 +21,9 @@ class TestDetectAccountByFilename:
         ("Citi-RecentActivity.csv", "Citi"),
         ("midamerica_checking.csv", "1st MidAmerica CU"),
         ("firstmid_statement.csv", "1st MidAmerica CU"),
+        ("midamerica_statement.pdf", "1st MidAmerica CU"),
+        ("1stmid_feb2026.pdf", "1st MidAmerica CU"),
+        ("statement.pdf", "1st MidAmerica CU"),
         ("transactions.csv", None),
         ("random_file.csv", None),
     ])
@@ -156,3 +159,32 @@ class TestDetectAndParse:
         account, rows, start, end = detect_and_parse("transactions.csv", csv.encode("utf-8"))
         assert account == "Capital One Savor"
         assert len(rows) == 1
+
+    def test_pdf_file_routes_to_first_midamerica_pdf_parser(self):
+        from unittest.mock import MagicMock as _MagicMock
+
+        page_text = (
+            "Statement For: 03/01/2025 - 03/31/2025\n"
+            "Beginning Balance $5.00-\n"
+            "Ending Balance $5.00-\n"
+            "Interest Checking Beginning Balance $3,000.00-\n"
+            "1 Total Deposits for $1,500.00-\n"
+            "0 Total Withdrawals for $0.00-\n"
+            "Ending Balance $4,500.00-\n"
+            "Interest Checking Transaction Detail\n"
+            "Date Transaction Description Amount- Balance-\n"
+            "03/10 Deposit ACH Payroll $1,500.00- $4,500.00-\n"
+        )
+        mock_pdf = _MagicMock()
+        mock_page = _MagicMock()
+        mock_page.extract_text.return_value = page_text
+        mock_pdf.pages = [mock_page]
+        mock_pdf.__enter__ = lambda s: s
+        mock_pdf.__exit__ = _MagicMock(return_value=False)
+
+        with patch("pdfplumber.open", return_value=mock_pdf):
+            account, rows, start, end = detect_and_parse("statement.pdf", b"fake pdf bytes")
+
+        assert account == "1st MidAmerica CU"
+        assert len(rows) >= 1
+        assert start is not None

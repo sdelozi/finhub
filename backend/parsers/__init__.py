@@ -63,6 +63,8 @@ def _detect_account_by_filename(filename: str) -> str | None:
         return "Citi"
     if "1stmidamerica" in fname or "first_mid" in fname or "firstmid" in fname or "midamerica" in fname:
         return "1st MidAmerica CU"
+    if fname.endswith(".pdf"):
+        return "1st MidAmerica CU"
     # Capital One uses a generic "transactions.csv" — detect by columns later
     return None
 
@@ -96,6 +98,14 @@ def detect_and_parse(filename: str, raw_bytes: bytes):
         date (date), raw_description (str), display_name (str), amount (float),
         original_institution_category (str|None), transaction_type (str)
     """
+    is_pdf = filename.lower().endswith(".pdf")
+
+    if is_pdf:
+        account_name = "1st MidAmerica CU"
+        info = ACCOUNT_MAP[account_name]
+        rows, start_bal, end_bal = info["parser"](raw_bytes, is_pdf=True)
+        return account_name, rows, start_bal, end_bal
+
     is_ofx = filename.lower().endswith((".ofx", ".qfx"))
 
     if is_ofx:
